@@ -1,0 +1,761 @@
+@import "tailwindcss";
+@import "@xyflow/react/dist/style.css";
+
+:root,
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --ease-spring: cubic-bezier(0.22, 1.18, 0.36, 1);
+  --halo-bg: #080a0f;
+  --halo-grid: #191f2c;
+  --halo-panel: rgba(14, 17, 25, 0.82);
+  --halo-panel-solid: #0d1017;
+  --halo-surface: #121620;
+  --halo-surface-hover: #181d2a;
+  --halo-input: #090c12;
+  --halo-border: rgba(255, 255, 255, 0.075);
+  --halo-border-strong: rgba(255, 255, 255, 0.14);
+  --halo-text: #dde2ec;
+  --halo-text-strong: #f8fafc;
+  --halo-muted: #8b95a8;
+  --halo-subtle: #5f6b80;
+  --halo-chip-bg: rgba(255, 255, 255, 0.05);
+  --halo-chip-active-bg: rgba(255, 255, 255, 0.12);
+  --halo-msg-user-bg: rgba(255, 255, 255, 0.08);
+  --halo-msg-assistant-bg: rgba(0, 0, 0, 0.28);
+  --halo-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --halo-shadow: 0 12px 32px rgba(0, 0, 0, 0.44);
+  --halo-shadow-selected: 0 0 0 1px rgba(255, 255, 255, 0.14), 0 18px 44px rgba(0, 0, 0, 0.56);
+  --halo-shadow-float: 0 10px 30px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  --halo-overlay: rgba(4, 6, 10, 0.62);
+  --halo-vignette: radial-gradient(circle at 50% 45%, rgba(8, 10, 15, 0.84) 0%, rgba(8, 10, 15, 0.42) 55%, rgba(8, 10, 15, 0.12) 100%);
+  --halo-handle-ring: #121620;
+  --halo-accent-cyan-bg: rgba(34, 211, 238, 0.12);
+  --halo-accent-cyan-border: rgba(34, 211, 238, 0.28);
+  --halo-accent-cyan-text: #a5f3fc;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --ease-spring: cubic-bezier(0.22, 1.18, 0.36, 1);
+  --halo-bg: #f5f7fa;
+  --halo-grid: #d5dde8;
+  --halo-panel: rgba(255, 255, 255, 0.86);
+  --halo-panel-solid: #ffffff;
+  --halo-surface: #ffffff;
+  --halo-surface-hover: #f1f4f9;
+  --halo-input: #f0f3f8;
+  --halo-border: rgba(15, 23, 42, 0.09);
+  --halo-border-strong: rgba(15, 23, 42, 0.17);
+  --halo-text: #1e293b;
+  --halo-text-strong: #0f172a;
+  --halo-muted: #526077;
+  --halo-subtle: #64748b;
+  --halo-chip-bg: rgba(15, 23, 42, 0.045);
+  --halo-chip-active-bg: rgba(15, 23, 42, 0.1);
+  --halo-msg-user-bg: rgba(15, 23, 42, 0.065);
+  --halo-msg-assistant-bg: #f8fafc;
+  --halo-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --halo-shadow: 0 10px 26px rgba(15, 23, 42, 0.08);
+  --halo-shadow-selected: 0 0 0 1px rgba(15, 23, 42, 0.16), 0 16px 36px rgba(15, 23, 42, 0.12);
+  --halo-shadow-float: 0 8px 24px rgba(15, 23, 42, 0.09), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --halo-overlay: rgba(15, 23, 42, 0.34);
+  --halo-vignette: radial-gradient(circle at 50% 45%, rgba(245, 247, 250, 0.88) 0%, rgba(245, 247, 250, 0.48) 55%, rgba(245, 247, 250, 0.12) 100%);
+  --halo-handle-ring: #ffffff;
+  --halo-accent-cyan-bg: rgba(8, 145, 178, 0.1);
+  --halo-accent-cyan-border: rgba(8, 145, 178, 0.3);
+  --halo-accent-cyan-text: #0e7490;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background: var(--halo-bg);
+  color: var(--halo-text);
+  font-family: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+}
+
+.halo-glass {
+  background: var(--halo-panel);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid var(--halo-border);
+  box-shadow: var(--halo-shadow-float);
+}
+
+.halo-surface {
+  background: var(--halo-surface);
+  border: 1px solid var(--halo-border);
+}
+
+.halo-input {
+  background: var(--halo-input);
+  border: 1px solid var(--halo-border);
+  color: var(--halo-text-strong);
+  transition: border-color 150ms ease;
+}
+
+.halo-input:focus-within,
+.halo-input:focus {
+  border-color: var(--halo-border-strong);
+  outline: none;
+}
+
+.halo-cyan-pill {
+  background: var(--halo-accent-cyan-bg);
+  border: 1px solid var(--halo-accent-cyan-border);
+  color: var(--halo-accent-cyan-text);
+}
+
+.halo-btn-ghost {
+  background: var(--halo-chip-bg);
+  border: 1px solid var(--halo-border);
+  color: var(--halo-text);
+}
+
+.halo-btn-ghost:hover {
+  background: var(--halo-chip-active-bg);
+  color: var(--halo-text-strong);
+}
+
+.halo-press {
+  transition: transform 160ms var(--ease-out), background-color 150ms ease,
+    border-color 150ms ease, color 150ms ease, opacity 150ms ease;
+}
+
+.halo-press:active {
+  transform: scale(0.97);
+}
+
+@keyframes halo-enter {
+  from {
+    opacity: 0;
+    transform: scale(0.975) translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+.halo-enter {
+  animation: halo-enter 220ms var(--ease-out);
+}
+
+/* Staggered home greeting entrance */
+@keyframes halo-stagger-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.halo-stagger {
+  animation: halo-stagger-in 260ms var(--ease-out) both;
+}
+.halo-stagger-1 {
+  animation-delay: 0ms;
+}
+.halo-stagger-2 {
+  animation-delay: 55ms;
+}
+.halo-stagger-3 {
+  animation-delay: 110ms;
+}
+.halo-stagger-4 {
+  animation-delay: 165ms;
+}
+
+/* Gentle hero orb levitation */
+@keyframes halo-orb-float {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-4px);
+  }
+}
+
+.halo-orb-float {
+  animation: halo-orb-float 6s ease-in-out infinite;
+  will-change: transform;
+}
+
+/* Floating chrome entrances */
+@keyframes halo-slide-down {
+  from {
+    opacity: 0;
+    transform: translateY(-10px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes halo-slide-up {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.halo-slide-down {
+  animation: halo-slide-down 220ms var(--ease-out) both;
+}
+
+.halo-slide-up {
+  animation: halo-slide-up 240ms var(--ease-out) both;
+}
+
+/* Canvas window spring pop-in */
+@keyframes halo-window-enter {
+  from {
+    opacity: 0;
+    transform: scale(0.93) translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+.halo-window-enter {
+  animation: halo-window-enter 260ms var(--ease-spring) both;
+}
+
+/* Origin-aware popovers */
+@keyframes halo-pop-in {
+  from {
+    opacity: 0;
+    transform: scale(0.95) translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes halo-pop-in-center {
+  from {
+    opacity: 0;
+    transform: scale(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes halo-pop-in-br {
+  from {
+    opacity: 0;
+    transform: scale(0.95) translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes halo-badge-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.84);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.halo-pop-tl {
+  transform-origin: top left;
+  animation: halo-pop-in 160ms var(--ease-out) both;
+}
+
+.halo-pop-top {
+  transform-origin: top center;
+  animation: halo-pop-in 160ms var(--ease-out) both;
+}
+
+.halo-pop-br {
+  transform-origin: bottom right;
+  animation: halo-pop-in-br 200ms var(--ease-out) both;
+}
+
+.halo-pop-center {
+  transform-origin: center;
+  animation: halo-pop-in-center 140ms var(--ease-out) both;
+}
+
+.halo-badge-pop {
+  animation: halo-badge-pop 180ms var(--ease-spring) both;
+}
+
+/* Message entrance & AI running indicators */
+@keyframes halo-msg-enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.halo-msg-enter {
+  animation: halo-msg-enter 200ms var(--ease-out) both;
+}
+
+@keyframes halo-thinking-wave {
+  0%,
+  60%,
+  100% {
+    transform: translateY(0);
+    opacity: 0.45;
+  }
+  30% {
+    transform: translateY(-3px);
+    opacity: 1;
+  }
+}
+
+.halo-thinking-dot {
+  animation: halo-thinking-wave 1.05s var(--ease-in-out) infinite;
+}
+
+@keyframes halo-shimmer-sweep {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(260%);
+  }
+}
+
+.halo-running-bar {
+  animation: halo-shimmer-sweep 1.35s var(--ease-in-out) infinite;
+  will-change: transform;
+}
+
+@keyframes halo-cursor-blink {
+  0%,
+  49% {
+    opacity: 1;
+  }
+  50%,
+  100% {
+    opacity: 0.15;
+  }
+}
+
+.halo-stream-cursor {
+  display: inline-block;
+  width: 6px;
+  height: 12px;
+  margin-left: 3px;
+  vertical-align: text-bottom;
+  border-radius: 2px;
+  background: currentColor;
+  animation: halo-cursor-blink 0.9s steps(2, start) infinite;
+}
+
+/* Modals, backdrops & tab content fade */
+@keyframes halo-backdrop-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes halo-modal-in {
+  from {
+    opacity: 0;
+    transform: scale(0.95) translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes halo-tab-fade {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.halo-backdrop-enter {
+  animation: halo-backdrop-in 180ms var(--ease-out) both;
+}
+
+.halo-modal-enter {
+  transform-origin: center;
+  animation: halo-modal-in 220ms var(--ease-out) both;
+}
+
+.halo-tab-fade {
+  animation: halo-tab-fade 160ms var(--ease-out) both;
+}
+
+/* Sidebar GPU drawer slide */
+.halo-drawer {
+  transition: transform 240ms var(--ease-drawer), opacity 200ms var(--ease-out);
+  will-change: transform, opacity;
+}
+
+.halo-drawer-closed {
+  transform: translateX(calc(-100% - 20px));
+  opacity: 0;
+  pointer-events: none;
+}
+
+.halo-drawer-open {
+  transform: translateX(0);
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* Pointer-fine hover micro-interactions */
+.halo-dock-icon {
+  transition: transform 160ms var(--ease-out), background-color 150ms ease;
+}
+
+.halo-dock-icon:active {
+  transform: translateY(-1px) scale(0.97);
+}
+
+.halo-nudge-right,
+.halo-nudge-up {
+  transition: transform 160ms var(--ease-out);
+}
+
+.halo-card-lift {
+  transition: transform 180ms var(--ease-out), border-color 150ms ease,
+    background-color 150ms ease;
+}
+
+.halo-row-shift {
+  transition: transform 150ms var(--ease-out), background-color 150ms ease,
+    color 150ms ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .halo-dock-icon:hover {
+    transform: translateY(-3px) scale(1.12);
+  }
+
+  .halo-arrow-nudge:hover .halo-nudge-right {
+    transform: translateX(3px);
+  }
+
+  .halo-arrow-nudge:hover .halo-nudge-up {
+    transform: translateY(-1.5px);
+  }
+
+  .halo-card-lift:hover {
+    transform: translateY(-2px);
+  }
+
+  .halo-row-shift:hover {
+    transform: translateX(2px);
+  }
+}
+
+/* Custom React Flow themed chrome */
+.react-flow__minimap {
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  margin: 0 !important;
+  position: static !important;
+  overflow: hidden;
+}
+
+.halo-minimap-card {
+  background: var(--halo-panel);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid var(--halo-border);
+  border-radius: 14px;
+  box-shadow: var(--halo-shadow-float);
+  overflow: hidden;
+}
+
+.react-flow__handle {
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--halo-handle-ring);
+  box-shadow: 0 0 0 1px var(--halo-border-strong);
+  transition: transform 150ms var(--ease-out), box-shadow 150ms ease;
+}
+
+.react-flow__handle:hover {
+  transform: scale(1.32);
+  box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.25);
+}
+
+.react-flow__resize-control.line {
+  border-color: var(--halo-border-strong);
+}
+
+.react-flow__attribution {
+  display: none;
+}
+
+@keyframes halo-wire-pulse {
+  from {
+    stroke-dashoffset: 100;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.halo-wire-pulse-idle {
+  stroke-dasharray: 10 90;
+  animation: halo-wire-pulse 3.2s linear infinite;
+}
+
+.halo-wire-pulse-active {
+  stroke-dasharray: 14 36;
+  animation: halo-wire-pulse 1.05s linear infinite;
+}
+
+/* Mini frosted orbital emblem ring rotation (GPU transform-only) */
+@keyframes halo-orb-mini-rot {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.halo-orb-mini-ring-a {
+  animation: halo-orb-mini-rot 16.667s linear infinite;
+}
+
+.halo-orb-mini-ring-b {
+  animation: halo-orb-mini-rot 16.667s linear infinite reverse;
+}
+
+.halo-orb-mini-ring-c {
+  animation: halo-orb-mini-rot 12s linear infinite;
+}
+
+/* Orbiting warm-coral + cool-blue glow around prompt textfields (GPU transform + opacity only) */
+@keyframes halo-glow-orbit {
+  from {
+    transform: translate(-50%, -50%) rotate(0deg);
+  }
+  to {
+    transform: translate(-50%, -50%) rotate(360deg);
+  }
+}
+
+.halo-glow-spinner {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 230%;
+  aspect-ratio: 1 / 1;
+  background: conic-gradient(
+    from 0deg,
+    transparent 0deg,
+    rgba(255, 136, 92, 0.95) 36deg,
+    rgba(255, 198, 165, 1) 58deg,
+    rgba(249, 115, 22, 0.72) 82deg,
+    transparent 118deg,
+    transparent 180deg,
+    rgba(56, 189, 248, 0.85) 216deg,
+    rgba(147, 197, 253, 1) 240deg,
+    rgba(129, 140, 248, 0.95) 268deg,
+    transparent 304deg,
+    transparent 360deg
+  );
+  animation: halo-glow-orbit 6.5s linear infinite;
+  will-change: transform;
+}
+
+.halo-glow-fast .halo-glow-spinner {
+  animation-duration: 3s;
+}
+
+.halo-glow-bloom {
+  opacity: 0.62;
+  filter: blur(16px);
+  transition: opacity 200ms var(--ease-out);
+}
+
+.halo-glow-wrap:hover .halo-glow-bloom,
+.halo-glow-wrap:focus-within .halo-glow-bloom,
+.halo-glow-wrap.halo-glow-fast .halo-glow-bloom {
+  opacity: 0.9;
+}
+
+.halo-glow-rim {
+  opacity: 0.82;
+  transition: opacity 200ms var(--ease-out);
+}
+
+.halo-glow-wrap:hover .halo-glow-rim,
+.halo-glow-wrap:focus-within .halo-glow-rim,
+.halo-glow-wrap.halo-glow-fast .halo-glow-rim {
+  opacity: 1;
+}
+
+:root[data-theme="light"] .halo-glow-bloom {
+  opacity: 0.42;
+}
+
+:root[data-theme="light"] .halo-glow-wrap:hover .halo-glow-bloom,
+:root[data-theme="light"] .halo-glow-wrap:focus-within .halo-glow-bloom,
+:root[data-theme="light"] .halo-glow-wrap.halo-glow-fast .halo-glow-bloom {
+  opacity: 0.68;
+}
+
+.halo-glow-matrix {
+  background-image: radial-gradient(
+    ellipse 70% 80% at 50% 50%,
+    rgba(255, 255, 255, 0.9) 0%,
+    rgba(255, 255, 255, 0.35) 55%,
+    transparent 85%
+  );
+  -webkit-mask-image: radial-gradient(
+    ellipse 62% 72% at 50% 50%,
+    black 0%,
+    rgba(0, 0, 0, 0.45) 58%,
+    transparent 92%
+  );
+  mask-image: radial-gradient(
+    ellipse 62% 72% at 50% 50%,
+    black 0%,
+    rgba(0, 0, 0, 0.45) 58%,
+    transparent 92%
+  );
+  opacity: 0.28;
+  transition: opacity 220ms var(--ease-out);
+}
+
+.halo-glow-wrap:focus-within .halo-glow-matrix {
+  opacity: 0.42;
+}
+
+:root[data-theme="light"] .halo-glow-matrix {
+  opacity: 0.14;
+}
+
+.halo-reduced-motion .halo-wire-pulse-idle,
+.halo-reduced-motion .halo-wire-pulse-active,
+.halo-reduced-motion .halo-orb-mini-ring-a,
+.halo-reduced-motion .halo-orb-mini-ring-b,
+.halo-reduced-motion .halo-orb-mini-ring-c,
+.halo-reduced-motion .halo-glow-spinner,
+.halo-reduced-motion .halo-enter,
+.halo-reduced-motion .halo-stagger,
+.halo-reduced-motion .halo-orb-float,
+.halo-reduced-motion .halo-slide-down,
+.halo-reduced-motion .halo-slide-up,
+.halo-reduced-motion .halo-window-enter,
+.halo-reduced-motion .halo-pop-tl,
+.halo-reduced-motion .halo-pop-top,
+.halo-reduced-motion .halo-pop-br,
+.halo-reduced-motion .halo-pop-center,
+.halo-reduced-motion .halo-badge-pop,
+.halo-reduced-motion .halo-msg-enter,
+.halo-reduced-motion .halo-thinking-dot,
+.halo-reduced-motion .halo-running-bar,
+.halo-reduced-motion .halo-stream-cursor,
+.halo-reduced-motion .halo-backdrop-enter,
+.halo-reduced-motion .halo-modal-enter,
+.halo-reduced-motion .halo-tab-fade {
+  animation: none !important;
+  stroke-dasharray: none !important;
+}
+
+.halo-reduced-motion * {
+  transition-duration: 0.01ms !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .halo-wire-pulse-idle,
+  .halo-wire-pulse-active,
+  .halo-orb-mini-ring-a,
+  .halo-orb-mini-ring-b,
+  .halo-orb-mini-ring-c,
+  .halo-glow-spinner,
+  .halo-enter,
+  .halo-stagger,
+  .halo-orb-float,
+  .halo-slide-down,
+  .halo-slide-up,
+  .halo-window-enter,
+  .halo-pop-tl,
+  .halo-pop-top,
+  .halo-pop-br,
+  .halo-pop-center,
+  .halo-badge-pop,
+  .halo-msg-enter,
+  .halo-thinking-dot,
+  .halo-running-bar,
+  .halo-stream-cursor,
+  .halo-backdrop-enter,
+  .halo-modal-enter,
+  .halo-tab-fade {
+    animation: none !important;
+    stroke-dasharray: none !important;
+  }
+}
+
+.halo-fade-truncate {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--halo-border-strong);
+  border-radius: 999px;
+}
