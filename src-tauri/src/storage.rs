@@ -11,19 +11,30 @@ pub struct StorageState {
 
 impl StorageState {
     pub fn new() -> Self {
-        let base = std::env::var_os("LOCALAPPDATA")
-            .map(PathBuf::from)
-            .map(|p| p.join("O-halo"))
+        let local_root = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
+        let base = local_root
+            .as_ref()
+            .map(|p| p.join("0 - Halo"))
             .or_else(|| {
                 std::env::var_os("USERPROFILE")
                     .map(PathBuf::from)
-                    .map(|p| p.join(".o-halo"))
+                    .map(|p| p.join(".0-halo"))
             })
             .unwrap_or_else(|| PathBuf::from("."));
         let _ = fs::create_dir_all(&base);
-        Self {
-            db_path: base.join("ohalo.db"),
+        let db_path = base.join("ohalo.db");
+
+        // Seamlessly migrate existing chats from the previous O-halo folder
+        if !db_path.exists() {
+            if let Some(root) = local_root {
+                let legacy = root.join("O-halo").join("ohalo.db");
+                if legacy.exists() {
+                    let _ = fs::copy(&legacy, &db_path);
+                }
+            }
         }
+
+        Self { db_path }
     }
 }
 

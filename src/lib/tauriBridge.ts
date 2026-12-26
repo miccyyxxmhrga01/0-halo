@@ -24,7 +24,7 @@ const FALLBACK_PROVIDERS: ProviderStatus[] = [
     kind: 'cli',
     installed: false,
     path: null,
-    detail: 'Open in O-halo desktop app to detect local CLIs',
+    detail: 'Open in 0 - Halo desktop app to detect local CLIs',
   },
   {
     id: 'codex',
@@ -32,7 +32,7 @@ const FALLBACK_PROVIDERS: ProviderStatus[] = [
     kind: 'cli',
     installed: false,
     path: null,
-    detail: 'Open in O-halo desktop app to detect local CLIs',
+    detail: 'Open in 0 - Halo desktop app to detect local CLIs',
   },
   {
     id: 'gemini',
@@ -40,7 +40,7 @@ const FALLBACK_PROVIDERS: ProviderStatus[] = [
     kind: 'cli',
     installed: false,
     path: null,
-    detail: 'Open in O-halo desktop app to detect local CLIs',
+    detail: 'Open in 0 - Halo desktop app to detect local CLIs',
   },
   {
     id: 'agy',
@@ -48,7 +48,7 @@ const FALLBACK_PROVIDERS: ProviderStatus[] = [
     kind: 'cli',
     installed: false,
     path: null,
-    detail: 'Open in O-halo desktop app to detect local CLIs',
+    detail: 'Open in 0 - Halo desktop app to detect local CLIs',
   },
   {
     id: 'ollama',
@@ -56,7 +56,7 @@ const FALLBACK_PROVIDERS: ProviderStatus[] = [
     kind: 'cli',
     installed: false,
     path: null,
-    detail: 'Open in O-halo desktop app to detect local CLIs',
+    detail: 'Open in 0 - Halo desktop app to detect local CLIs',
   },
   {
     id: 'aion',
@@ -64,7 +64,7 @@ const FALLBACK_PROVIDERS: ProviderStatus[] = [
     kind: 'memory',
     installed: false,
     path: null,
-    detail: 'Open in O-halo desktop app to connect local vault',
+    detail: 'Open in 0 - Halo desktop app to connect local vault',
   },
 ];
 
@@ -99,14 +99,14 @@ export async function pickWorkspaceFolder(): Promise<string | null> {
   const selected = await open({
     directory: true,
     multiple: false,
-    title: 'Choose project folder for O-halo',
+    title: 'Choose project folder for 0 - Halo',
   });
   return typeof selected === 'string' ? selected : null;
 }
 
 export async function runAiPrompt(request: RunRequestPayload): Promise<RunResultPayload> {
   if (!isTauriRuntime()) {
-    throw new Error('Open O-halo as a desktop app to run local AIs or APIs.');
+    throw new Error('Open 0 - Halo as a desktop app to run local AIs or APIs.');
   }
   return await invoke<RunResultPayload>('run_ai_prompt', { request });
 }
@@ -191,7 +191,7 @@ export async function saveOutputToAion(request: {
   nextStep: string;
 }): Promise<AionSaveResult> {
   if (!isTauriRuntime()) {
-    return { status: 'error', reason: 'Open O-halo as a desktop app to save to Aion.' };
+    return { status: 'error', reason: 'Open 0 - Halo as a desktop app to save to Aion.' };
   }
   return await invoke<AionSaveResult>('save_output_to_aion', { request });
 }

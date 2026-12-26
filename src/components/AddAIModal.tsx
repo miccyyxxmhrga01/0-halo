@@ -114,7 +114,7 @@ export function AddAIModal() {
           {/* Connection Type */}
           <div>
             <label className="mb-1 block font-medium" style={{ color: 'var(--halo-text)' }}>
-              How should O-halo connect?
+              How should 0 - Halo connect?
             </label>
             <div className="grid grid-cols-3 gap-1.5">
               {(

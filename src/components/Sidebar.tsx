@@ -175,7 +175,7 @@ export function Sidebar() {
           sidebarOpen ? 'halo-drawer-open' : 'halo-drawer-closed'
         }`}
       >
-      {/* Header: O-halo orb + wordmark + search + collapse */}
+      {/* Header: 0 - Halo orb + wordmark + search + collapse */}
       <div className="mb-3 flex items-center justify-between px-1.5 pt-0.5">
         <button
           type="button"
@@ -188,7 +188,7 @@ export function Sidebar() {
             className="text-[14px] font-semibold tracking-tight"
             style={{ color: 'var(--halo-text-strong)' }}
           >
-            O-halo
+            0 - Halo
           </span>
         </button>
 

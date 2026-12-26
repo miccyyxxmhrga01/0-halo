@@ -152,7 +152,7 @@ export function OutputNode({ id, data, selected }: NodeProps<OutputNodeType>) {
         <div className="nodrag nowheel min-h-0 flex-1 overflow-auto">
           {inlineTab === 'play' && data.previewHtml ? (
             <iframe
-              title="O-halo Inline Output Preview"
+              title="0 - Halo Inline Output Preview"
               sandbox="allow-scripts"
               srcDoc={data.previewHtml}
               className="h-full w-full border-0 bg-white"

@@ -188,10 +188,10 @@ from aion_memory.automatic import Candidate, capture
 
 req = json.loads(sys.stdin.read() or "{}")
 root = Path(req["vault"])
-vault = SharedVault(root, "O-halo")
+vault = SharedVault(root, "0 - Halo")
 
 candidate = Candidate(
-    title=str(req.get("title", "O-halo Output"))[:120],
+    title=str(req.get("title", "0 - Halo Output"))[:120],
     fact=str(req.get("fact", ""))[:1200],
     category="milestone",
     project=req.get("project") or None,

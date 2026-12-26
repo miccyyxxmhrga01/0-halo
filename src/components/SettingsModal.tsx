@@ -424,7 +424,7 @@ export function SettingsModal() {
           <HaloOrb size={24} animated={false} />
           <div className="min-w-0">
             <div className="text-xs font-semibold" style={{ color: 'var(--halo-text-strong)' }}>
-              O-halo
+              0 - Halo
             </div>
             <div className="truncate text-[10px]" style={{ color: 'var(--halo-muted)' }}>
               v1.0.0 · Local-first

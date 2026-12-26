@@ -687,17 +687,17 @@ export const useHaloStore = create<HaloState>((set, get) => ({
     if (!outNode || outNode.type !== 'outputCard' || !outNode.data.hasOutput) return;
     const conv = state.conversations.find((c) => c.id === state.activeConversationId);
     const projectName = state.workspacePath
-      ? state.workspacePath.split(/[\\/]/).filter(Boolean).pop() ?? 'O-halo'
-      : 'O-halo';
+      ? state.workspacePath.split(/[\\/]/).filter(Boolean).pop() ?? '0 - Halo'
+      : '0 - Halo';
 
     set({ savingToAion: true });
     try {
       const result = await saveOutputToAion({
-        title: conv?.title && conv.title !== 'New chat' ? conv.title : 'O-halo Team Output',
+        title: conv?.title && conv.title !== 'New chat' ? conv.title : '0 - Halo Team Output',
         fact: summarizeText(outNode.data.answerMarkdown, 900),
         project: projectName,
-        decision: `Generated via O-halo (${state.wireMode === 'auto' ? 'Auto Wire' : 'Manual Wire'}).`,
-        nextStep: 'Review the saved output in Aion or continue refining inside O-halo.',
+        decision: `Generated via 0 - Halo (${state.wireMode === 'auto' ? 'Auto Wire' : 'Manual Wire'}).`,
+        nextStep: 'Review the saved output in Aion or continue refining inside 0 - Halo.',
       });
       const ok = result.status === 'created' || result.status === 'updated';
       set((s) => {
@@ -1763,12 +1763,12 @@ export const useHaloStore = create<HaloState>((set, get) => ({
       if (teammates.length > 0) {
         effectivePrompt =
           `${text}\n\n` +
-          `[O-halo Auto Wire Team]\n` +
-          `Available teammates (O-halo reuses open Together windows or auto-opens a new window for any teammate you delegate to):\n${teammates.join('\n')}\n\n` +
+          `[0 - Halo Auto Wire Team]\n` +
+          `Available teammates (0 - Halo reuses open Together windows or auto-opens a new window for any teammate you delegate to):\n${teammates.join('\n')}\n\n` +
           `If this task is simple, answer directly.\n` +
           `If a teammate should handle a subtask, include one or more tags like:\n` +
           `<delegate to="codex">Clear instructions for that teammate</delegate>\n` +
-          `If building a UI/web prototype, include one complete runnable \`\`\`html ... \`\`\` block so O-halo Play Preview can run it.`;
+          `If building a UI/web prototype, include one complete runnable \`\`\`html ... \`\`\` block so 0 - Halo Play Preview can run it.`;
       }
     } else if (isConnected) {
       // Share concise recent context ONLY from other Together windows (never Separate windows)

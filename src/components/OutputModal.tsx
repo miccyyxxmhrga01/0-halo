@@ -309,7 +309,7 @@ export function OutputModal() {
           {tab === 'preview' &&
             (data.previewHtml ? (
               <iframe
-                title="O-halo Live Output Preview"
+                title="0 - Halo Live Output Preview"
                 sandbox="allow-scripts"
                 srcDoc={data.previewHtml}
                 className="h-full w-full border-0 bg-white"
@@ -328,7 +328,7 @@ export function OutputModal() {
                     className="mt-2 mb-0 text-xs leading-relaxed"
                     style={{ color: 'var(--halo-muted)' }}
                   >
-                    Ask any AI to build an HTML page, UI prototype, or SVG. O-halo loads the
+                    Ask any AI to build an HTML page, UI prototype, or SVG. 0 - Halo loads the
                     generated code here automatically.
                   </p>
                 </div>

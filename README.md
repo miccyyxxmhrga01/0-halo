@@ -1,8 +1,8 @@
 <div align="center">
 
-<img src="docs/logo.svg" width="96" height="96" alt="0-Halo logo" />
+<img src="docs/logo.svg" width="96" height="96" alt="0 - Halo logo" />
 
-<h1>0-Halo</h1>
+<h1>0 - Halo</h1>
 
 <p><strong>A lightweight Figma-style desktop canvas where multiple AIs collaborate together, wired and local-first.</strong></p>
 
@@ -28,7 +28,7 @@
 
 <br />
 
-<img src="docs/preview-home.png" alt="0-Halo welcome screen with animated WebGL frosted orb and glowing prompt composer" width="920" />
+<img src="docs/preview-home.png" alt="0 - Halo welcome screen with animated WebGL frosted orb and glowing prompt composer" width="920" />
 
 </div>
 
@@ -36,7 +36,7 @@
 
 ## Highlights
 
-Instead of juggling five browser tabs and terminal windows, **0-Halo** puts every AI you use on one fast, native Windows canvas. Connect them with live wires, let a Lead AI split up the work, or run side-by-side chats in the same space.
+Instead of juggling five browser tabs and terminal windows, **0 - Halo** puts every AI you use on one fast, native Windows canvas. Connect them with live wires, let a Lead AI split up the work, or run side-by-side chats in the same space.
 
 | Feature | What it gives you |
 | :--- | :--- |
@@ -56,19 +56,19 @@ Instead of juggling five browser tabs and terminal windows, **0-Halo** puts ever
 <table>
   <tr>
     <td width="50%" align="center">
-      <img src="docs/preview-canvas.png" alt="0-Halo canvas with Lead Claude and Codex wired Together via gradient fiber-optic wire" />
+      <img src="docs/preview-canvas.png" alt="0 - Halo canvas with Lead Claude and Codex wired Together via gradient fiber-optic wire" />
       <br />
       <sub><strong>Together Mode & Gradient Wires</strong> — Lead Claude wired directly to Codex with live glow, Effort bars, bottom dock, and collapsible MiniMap.</sub>
     </td>
     <td width="50%" align="center">
-      <img src="docs/preview-separate.png" alt="0-Halo canvas showing wired Together pair alongside an unwired Separate Gemini window" />
+      <img src="docs/preview-separate.png" alt="0 - Halo canvas showing wired Together pair alongside an unwired Separate Gemini window" />
       <br />
       <sub><strong>Together + Separate Side-by-Side</strong> — Run a wired team pair alongside an independent dashed <em>Separate</em> chat on the same canvas.</sub>
     </td>
   </tr>
   <tr>
     <td colspan="2" align="center">
-      <img src="docs/preview-settings.png" alt="0-Halo Appearance settings screen with System, Dark, and Light preview cards" width="760" />
+      <img src="docs/preview-settings.png" alt="0 - Halo Appearance settings screen with System, Dark, and Light preview cards" width="760" />
       <br />
       <sub><strong>Organized Settings</strong> — System, Dark, and Light theme previews, grid styles, MiniMap, Reduce motion, Models & Effort, auto-detected Plugins, MCP servers, and Skills.</sub>
     </td>
@@ -88,7 +88,7 @@ flowchart LR
   API["Direct APIs\n(OpenAI · Anthropic · Gemini · OpenAI-Compat)"]
   App["App / Web Handoff\n(ChatGPT · Claude · Gemini Apps)"]
   Aion["Aion Memory Vault\n(Shared Markdown Notes)"]
-  DB[("Bundled SQLite\n%LOCALAPPDATA%\\O-halo\\ohalo.db")]
+  DB[("Bundled SQLite\n%LOCALAPPDATA%\\0 - Halo\\ohalo.db")]
   Out["Output Viewer\n(Markdown · Play Preview · Git Changes · Trace)"]
 
   UI <--> Store
@@ -157,7 +157,7 @@ npm run tauri build
 
 Build outputs:
 - Portable executable: `src-tauri/target/release/o_halo.exe`
-- NSIS Windows installer: `src-tauri/target/release/bundle/nsis/O-halo_1.0.0_x64-setup.exe`
+- NSIS Windows installer: `src-tauri/target/release/bundle/nsis/0 - Halo_1.0.0_x64-setup.exe`
 
 ---
 
@@ -220,8 +220,8 @@ Build outputs:
 
 ## Local-First & Privacy
 
-- **Zero telemetry** — 0-Halo runs completely on your machine.
-- **Local persistence** — Conversations, window layouts, sizes, wires, and outputs are stored in `%LOCALAPPDATA%\O-halo\ohalo.db` (SQLite with WAL mode).
+- **Zero telemetry** — 0 - Halo runs completely on your machine.
+- **Local persistence** — Conversations, window layouts, sizes, wires, and outputs are stored in `%LOCALAPPDATA%\0 - Halo\ohalo.db` (SQLite with WAL mode).
 - **Direct connections** — Prompts go only to the CLIs, API endpoints, or apps you choose to use.
 
 ---

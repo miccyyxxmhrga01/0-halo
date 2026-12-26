@@ -208,5 +208,5 @@ pub fn run() {
             get_workspace_changes
         ])
         .run(tauri::generate_context!())
-        .expect("error while running O-halo");
+        .expect("error while running 0 - Halo");
 }
