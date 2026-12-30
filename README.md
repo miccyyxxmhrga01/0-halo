@@ -104,7 +104,7 @@ flowchart LR
 ```
 
 - **Streaming & Cancellation**: CLI runs emit batched `50ms` `"ai-stream"` events, run with `CREATE_NO_WINDOW` on Windows, and support instant cancellation per window.
-- **Safe Folder Edits**: Per-workspace async locking prevents two AIs from colliding inside the same project folder.
+- **Parallel project drafts** run up to two independent workers in separate copies. The lead reviews the results in order. Turn this off in Settings to queue project work. Shared Antigravity quotas still apply.
 - **Secret-Safe Discovery**: Local extension scanning discovers skills, plugins, and MCP server **names** without reading or exposing API keys or secrets.
 
 ---
@@ -172,6 +172,17 @@ Build outputs:
 | `Enter` / `Ctrl+Enter` | Send prompt (configurable in **Settings -> General**) |
 
 ---
+
+## Work on a local project
+
+1. Select **Project** on the canvas or **Projects → +** in the sidebar. Browse or enter an existing path, or choose **New folder** and give it a parent and a name. Git is optional.
+2. Inspect the file list before choosing **Allow copy access this session**. Use a trusted folder. A different project opens a separate room. Reopen a conversation in the sidebar to resume its history. Access must be granted again after restart.
+3. Ask a built-in CLI to inspect the project, propose a change and run a specific local test. For example, ask it to fix a calculation and run `node --test`. Only installed tools and the copied files are available for the project workflow. API-only connections cannot run the local test suite.
+4. Review the proposed text changes. **Apply file** writes that file only. **Discard** leaves it untouched. An externally changed file requires a fresh proposal. Review before quitting because pending patches are held in memory. There is no automatic commit, push or deletion.
+
+The copy is limited to 3,000 UTF-8 files, 512 KiB each and 24 MiB total. Hidden files, ignore rules, links, common credential patterns, dependency trees and generated folders are filtered. Choose a smaller subfolder for large repositories. Test scripts can execute code. Filtering is best effort and private copies do not provide OS-level isolation. Provider-specific sandbox behavior varies. Avoid sensitive projects and review provider permissions. CLI prompts, copied source and test output may reach the configured model service. Automatic Aion lookup is disabled for project prompts.
+
+Independent team workers submit proposals for the lead. Large worker diffs can be abbreviated. The lead reconciles the edits in its own copy. Only the final proposal can be applied. Use **Skip** to omit a worker. If a lead fails after all workers reply, keep the original request intact and select **Retry review** with the same or another lead.
 
 ## Project Structure
 

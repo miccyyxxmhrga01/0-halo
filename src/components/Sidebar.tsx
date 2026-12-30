@@ -10,7 +10,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { useState } from 'react';
-import { pickWorkspaceFolder } from '../lib/tauriBridge';
+
 import { useHaloStore } from '../store/useHaloStore';
 import type { Conversation } from '../types/halo';
 import { HaloOrb } from './HaloOrb';
@@ -60,10 +60,8 @@ export function Sidebar() {
     (c) => !c.workspacePath || !allProjects.includes(c.workspacePath)
   );
 
-  const handleAddProject = async () => {
-    const selected = await pickWorkspaceFolder();
-    if (selected) addProjectFolder(selected);
-  };
+  const handleAddProject = (picker = true) =>
+    useHaloStore.getState().setProjectOpen(true, picker);
 
   const beginRename = (conv: Conversation) => {
     setEditingId(conv.id);
@@ -279,7 +277,7 @@ export function Sidebar() {
               style={{ color: 'var(--halo-muted)' }}
             >
               <Folder className="h-3.5 w-3.5 opacity-60" />
-              <span>Add folder</span>
+              <span>Open or create project</span>
             </button>
           ) : (
             <div className="space-y-1.5">
@@ -289,8 +287,8 @@ export function Sidebar() {
                   <div key={proj}>
                     <button
                       type="button"
-                      onClick={() => newConversation(proj)}
-                      title={`${proj} (click to start chat)`}
+                      onClick={() => { addProjectFolder(proj); handleAddProject(false); }}
+                      title={`${proj} (open project)`}
                       className="halo-press flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[12.5px] font-medium hover:bg-white/5"
                       style={{ color: 'var(--halo-text-strong)' }}
                     >

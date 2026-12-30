@@ -1,3 +1,4 @@
+import { ProjectPanel } from './components/ProjectPanel';
 import { useEffect } from 'react';
 import { Sidebar } from './components/Sidebar';
 import { HomeWelcome } from './components/HomeWelcome';
@@ -138,6 +139,7 @@ export default function App() {
       <OutputModal />
       <SettingsModal />
       <AddAIModal />
+      <ProjectPanel />
     </div>
   );
 }

@@ -1094,4 +1094,95 @@ describe('useHaloStore dynamic multi-window flows', () => {
     expect(retryLeadName(state)).toBeUndefined();
     expect(state.teamProgress).toBeUndefined();
   });
+
+  it('reopens the matching project room and keeps each conversation scoped', async () => {
+    const s = useHaloStore.getState();
+    s.addProjectFolder('fixture-a');
+    const a = useHaloStore.getState();
+    a.updateNodeDraft(a.nodes[0].id, 'Private A');
+    mockRunAiPrompt.mockResolvedValueOnce({text:'Checked A',exitCode:0});
+    await a.submitNodePrompt(a.nodes[0].id, LEAD_ONLY);
+    s.addProjectFolder('fixture-b');
+    const b = useHaloStore.getState();
+    expect(b.activeConversationId).not.toBe(a.activeConversationId);
+    expect(b.workspacePath).toBe('fixture-b');
+    expect(b.nodes[0].data.messages).toEqual([]);
+    expect(mockRunAiPrompt.mock.calls[0][0]).toMatchObject({workspacePath:'fixture-a',roomId:a.activeConversationId});
+    s.addProjectFolder('fixture-a');
+    expect(useHaloStore.getState().activeConversationId).toBe(a.activeConversationId);
+    const node = useHaloStore.getState().nodes[0];
+    expect(node.type === 'aiCard' && node.data.messages.at(-1)?.text).toBe('Checked A');
+    expect(useHaloStore.getState().conversations.find(c=>c.id===b.activeConversationId)?.workspacePath).toBe('fixture-b');
+  });
+
+  it('blocks switching and new rooms during active project runs', () => {
+    const s = useHaloStore.getState();
+    s.addProjectFolder('locked');
+    const id = useHaloStore.getState().activeConversationId;
+    useHaloStore.setState({runProgress:{work:{label:'Working',since:Date.now()}}});
+    try {
+      s.addProjectFolder('other');
+      s.newConversation('else');
+      s.setWorkspacePath('bad');
+      expect(useHaloStore.getState()).toMatchObject({workspacePath:'locked',activeConversationId:id});
+    } finally {useHaloStore.setState({runProgress:{}});}
+  });
+
+  it('only opens project review for real proposals and shortens duplicate file links', async () => {
+    const s = useHaloStore.getState();
+    s.addProjectFolder('review');
+    const id = useHaloStore.getState().nodes[0].id;
+    s.setProjectOpen(false);
+    s.updateNodeDraft(id,'Check');
+    mockRunAiPrompt.mockResolvedValueOnce({text:'**Project review**',exitCode:0});
+    await s.submitNodePrompt(id, LEAD_ONLY);
+    expect(useHaloStore.getState().projectOpen).toBe(false);
+    s.updateNodeDraft(id,'Edit');
+    mockRunAiPrompt.mockResolvedValueOnce({text:'[result.txt](./result.txt)',exitCode:0,reviewFiles:1});
+    await s.submitNodePrompt(id, LEAD_ONLY);
+    expect(useHaloStore.getState().projectOpen).toBe(true);
+    const out = useHaloStore.getState().nodes.find(n=>n.type==='outputCard');
+    expect(out?.data.answerMarkdown).toContain('Proposed 1 file.');
+    expect(out?.data.answerMarkdown).not.toContain('](./');
+  });
+
+  it('disables automatic Aion lookup in project rooms and restores rooms across reload', async () => {
+    const s = useHaloStore.getState();
+    s.setAionEnabled(true);
+    s.addProjectFolder('proj-alpha');
+    const alphaId = useHaloStore.getState().activeConversationId;
+    const nodeId = useHaloStore.getState().nodes[0].id;
+    s.updateNodeDraft(nodeId, 'Check math');
+    mockRunAiPrompt.mockResolvedValueOnce({ text: 'Verified alpha', exitCode: 0 });
+    await s.submitNodePrompt(nodeId, LEAD_ONLY);
+    expect(mockQueryAionMemory).not.toHaveBeenCalled();
+
+    s.setProjectOpen(true, true);
+    expect(useHaloStore.getState()).toMatchObject({ projectOpen: true, projectPickerMode: true });
+    s.addProjectFolder('proj-alpha');
+    expect(useHaloStore.getState().projectPickerMode).toBe(false);
+    s.setProjectOpen(false);
+    expect(useHaloStore.getState()).toMatchObject({ projectOpen: false, projectPickerMode: false });
+
+    const saved = JSON.parse(JSON.stringify(useHaloStore.getState().conversations));
+    mockLoadConversationsDb.mockResolvedValueOnce(saved);
+    useHaloStore.setState({ approvedRooms: { [alphaId]: 'proj-alpha' } });
+    await s.hydrateConversations();
+    const restored = useHaloStore.getState();
+    expect(restored.activeConversationId).toBe(alphaId);
+    expect(restored.workspacePath).toBe('proj-alpha');
+
+    s.addProjectFolder('proj-beta');
+    const betaId = useHaloStore.getState().activeConversationId;
+    useHaloStore.setState({
+      scannedWorkspace: 'proj-beta',
+      workspaceChanges: { isGitRepo: true, files: [{ status: 'M', path: 'a.txt' }] },
+    });
+    s.deleteConversation(betaId);
+    const afterDelete = useHaloStore.getState();
+    expect(afterDelete.activeConversationId).toBe(alphaId);
+    expect(afterDelete.workspacePath).toBe('proj-alpha');
+    expect(afterDelete.workspaceChanges).toBeNull();
+    expect(afterDelete.scannedWorkspace).toBe('proj-alpha');
+  });
 });

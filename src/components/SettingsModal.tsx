@@ -19,7 +19,7 @@ import {
   Wrench,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
-import { listAgyModels, pickWorkspaceFolder } from '../lib/tauriBridge';
+import { listAgyModels } from '../lib/tauriBridge';
 import { ALL_STRENGTHS, EFFORT_ORDER, useHaloStore } from '../store/useHaloStore';
 import type {
   AccountUsageInfo,
@@ -267,7 +267,7 @@ export function SettingsModal() {
   const wireMode = useHaloStore((s) => s.wireMode);
   const setWireMode = useHaloStore((s) => s.setWireMode);
   const workspacePath = useHaloStore((s) => s.workspacePath);
-  const setWorkspacePath = useHaloStore((s) => s.setWorkspacePath);
+
 
   const leadAi = useHaloStore((s) => s.leadAi);
   const setLeadAi = useHaloStore((s) => s.setLeadAi);
@@ -655,11 +655,10 @@ export function SettingsModal() {
                     </div>
                     <button
                       type="button"
-                      onClick={() =>
-                        void pickWorkspaceFolder().then((p) => {
-                          if (p) setWorkspacePath(p);
-                        })
-                      }
+                      onClick={() => {
+                        useHaloStore.getState().setSettingsOpen(false);
+                        useHaloStore.getState().setProjectOpen(true);
+                      }}
                       className="halo-btn-ghost flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-medium"
                     >
                       <FolderOpen className="h-3.5 w-3.5" />

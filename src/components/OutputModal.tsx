@@ -95,6 +95,7 @@ export function OutputModal() {
   const browserUrl = useHaloStore((s) => s.browserUrl);
   const settingsOpen = useHaloStore((s) => s.settingsOpen);
   const addAiOpen = useHaloStore((s) => s.addAiOpen);
+  const projectOpen = useHaloStore((s) => s.projectOpen);
   const setOutputExpanded = useHaloStore((s) => s.setOutputExpanded);
   const setOutputFullscreen = useHaloStore((s) => s.setOutputFullscreen);
   const setOutputTab = useHaloStore((s) => s.setOutputTab);
@@ -115,7 +116,7 @@ export function OutputModal() {
 
   const tauri = isTauriRuntime();
   const shouldShowNativeBrowser =
-    tauri && expanded && tab === 'browser' && !settingsOpen && !addAiOpen;
+    tauri && expanded && tab === 'browser' && !settingsOpen && !addAiOpen && !projectOpen;
 
   useEffect(() => {
     browserUrlRef.current = browserUrl;

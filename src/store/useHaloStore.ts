@@ -47,6 +47,7 @@ import {
   detectProviders,
   getAccountsAndUsage,
   getWorkspaceChanges,
+  isTauriRuntime,
   launchProviderLogin as launchProviderLoginIpc,
   loadConversationsDb,
   queryAionMemory,
@@ -465,6 +466,10 @@ interface HaloState {
   roleConfigs: Record<ProviderId, AIRoleConfig>;
   aionEnabled: boolean;
   workspacePath: string | null;
+  projectOpen: boolean;
+  projectPickerMode: boolean;
+  approvedRooms: Record<string, string>;
+  setProjectOpen: (open: boolean, picker?: boolean) => void;
   workspaceChanges: WorkspaceChanges | null;
   scannedWorkspace?: string;
   loadingChanges: boolean;
@@ -710,6 +715,16 @@ function persistState(
 
 // Reuse only complete direct reviews linked to the exact restored user turn.
 // A new lead receives the failed request and replies, never the prior lead's private history.
+function busyProject(s: HaloState) {
+  return Boolean(s.teamProgress || Object.keys(s.runProgress).length);
+}
+
+function needsPermission(state: HaloState) {
+  if (!state.workspacePath || !isTauriRuntime() || state.approvedRooms[state.activeConversationId] === state.workspacePath) return false;
+  state.setProjectOpen(true);
+  return true;
+}
+
 function savedReview(state: HaloState) {
   if (state.wireMode !== 'auto' || state.teamProgress) return;
   const output = state.nodes.find(n => n.type === 'outputCard');
@@ -754,6 +769,11 @@ export const useHaloStore = create<HaloState>((set, get) => ({
   roleConfigs: initialRoles,
   aionEnabled: persisted.aionEnabled ?? true,
   workspacePath: null,
+  projectOpen: false,
+  projectPickerMode: false,
+  approvedRooms: {},
+  setProjectOpen: (projectOpen, picker = false) =>
+    set({ projectOpen, projectPickerMode: projectOpen ? picker : false }),
   workspaceChanges: null,
   loadingChanges: false,
   savingToAion: false,
@@ -852,12 +872,12 @@ export const useHaloStore = create<HaloState>((set, get) => ({
   refreshWorkspaceChanges: async () => {
     const ws = get().workspacePath;
     if (!ws) {
-      set({ workspaceChanges: null, loadingChanges: false });
+      set({ workspaceChanges: null, scannedWorkspace: undefined, loadingChanges: false });
       return;
     }
     set({ loadingChanges: true, scannedWorkspace: ws, workspaceChanges: null });
     const changes = await getWorkspaceChanges(ws);
-    if (get().scannedWorkspace !== ws) return;
+    if (get().scannedWorkspace !== ws || get().workspacePath !== ws) return;
     set({ workspaceChanges: changes, loadingChanges: false });
   },
 
@@ -1298,6 +1318,11 @@ export const useHaloStore = create<HaloState>((set, get) => ({
   },
 
   setWorkspacePath: (path) => {
+    if (busyProject(get())) return;
+    if (get().workspacePath && path !== get().workspacePath) {
+      get().newConversation(path);
+      return;
+    }
     set((s) => {
       const nextProjects =
         path && !s.projects.includes(path) ? [path, ...s.projects] : s.projects;
@@ -1914,6 +1939,7 @@ export const useHaloStore = create<HaloState>((set, get) => ({
 
   retryLastReview: async () => {
     const state = get();
+    if (needsPermission(state)) return;
     const saved = savedReview(state);
     if (!saved) return;
     const { cfg, lead, request, replies, previous } = saved;
@@ -1958,6 +1984,7 @@ export const useHaloStore = create<HaloState>((set, get) => ({
 
   submitNodePrompt: async (nodeId, firstProvider) => {
     const state = get();
+    if (needsPermission(state)) return;
     const target = state.nodes.find((n) => n.id === nodeId);
     if (!target || target.type !== 'aiCard') return;
     if (target.data.status === 'running') return;
@@ -2254,7 +2281,7 @@ export const useHaloStore = create<HaloState>((set, get) => ({
               step.prompt,
               { contextCache, teamTurn: route ? userMsg.id : undefined,
                 suppressEmptyOutputTrace: true, activateOutputWire: false,
-                isolatedWorker: parallel, label: state.workspacePath && !parallel ? `Queue ${i + 1}/${delegations.length}` : delegations.length > 1 ? `Task ${i + 1} of ${delegations.length}` : 'Drafting' }
+                isolatedWorker: parallel || Boolean(state.workspacePath), label: state.workspacePath && !parallel ? `Queue ${i + 1}/${delegations.length}` : delegations.length > 1 ? `Task ${i + 1} of ${delegations.length}` : 'Drafting' }
             );
             if (get().activeConversationId !== state.activeConversationId) return;
             setWireActive(nodeId, workerId, false);
@@ -2430,6 +2457,7 @@ export const useHaloStore = create<HaloState>((set, get) => ({
   },
 
   newConversation: (workspacePath) => {
+    if (busyProject(get())) return;
     const ws = workspacePath === undefined ? get().workspacePath : workspacePath;
     const conv = createConversation(
       `conv-${Date.now()}-${nextConversationSeq++}`,
@@ -2447,6 +2475,7 @@ export const useHaloStore = create<HaloState>((set, get) => ({
       nodes: conv.nodes,
       edges: conv.edges,
       workspacePath: conv.workspacePath,
+      workspaceChanges: null, scannedWorkspace: undefined, loadingChanges: false,
       outputExpanded: false,
       focusRequest: { fitAll: true, immediate: true, nonce: nextFocusNonce++ },
     }));
@@ -2454,12 +2483,28 @@ export const useHaloStore = create<HaloState>((set, get) => ({
 
   addProjectFolder: (path) => {
     const clean = path.trim();
-    if (!clean) return;
-    set((s) => ({
-      projects: s.projects.includes(clean) ? s.projects : [clean, ...s.projects],
-      workspacePath: clean,
+    if (!clean || busyProject(get())) return;
+    const current = get();
+    if (current.projectPickerMode) set({ projectPickerMode: false });
+    const existing = current.conversations.find(c => c.workspacePath === clean);
+    if (current.workspacePath !== clean) {
+      if (existing) current.switchConversation(existing.id);
+      else if (!current.workspacePath && !current.nodes.some(n => n.type === 'aiCard' && (n.data.messages.length || n.data.draft))) {
+        current.setWorkspacePath(clean);
+      } else current.newConversation(clean);
+    }
+    set(s => ({
+      projects: [clean, ...s.projects.filter(p => p !== clean)],
+      projectPickerMode: false,
     }));
     persistState(get());
+    get().openCanvasDirect();
+    const active = get().conversations.find(c => c.id === get().activeConversationId);
+    if (active) {
+      clearPendingSave(active.id);
+      void saveConversationDb(active);
+    }
+    void get().refreshWorkspaceChanges();
   },
 
   openCanvasDirect: () => {
@@ -2534,14 +2579,17 @@ export const useHaloStore = create<HaloState>((set, get) => ({
   },
 
   switchConversation: (id) => {
+    if (busyProject(get())) return;
     const target = get().conversations.find((c) => c.id === id);
     if (!target) return;
+    schedulePersistConversation(target);
     set({
       activeConversationId: target.id,
       nodes: target.nodes,
       edges: target.edges,
       wireMode: target.wireMode,
       workspacePath: target.workspacePath,
+      workspaceChanges: null, scannedWorkspace: undefined, loadingChanges: false,
       outputExpanded: false,
       focusRequest: { fitAll: true, immediate: true, nonce: nextFocusNonce++ },
     });
@@ -2564,6 +2612,7 @@ export const useHaloStore = create<HaloState>((set, get) => ({
   },
 
   deleteConversation: (id) => {
+    if (busyProject(get())) return;
     const { conversations, activeConversationId } = get();
     if (conversations.length <= 1) return;
     clearPendingSave(id);
@@ -2580,7 +2629,11 @@ export const useHaloStore = create<HaloState>((set, get) => ({
       edges: nextActive.edges,
       wireMode: nextActive.wireMode,
       workspacePath: nextActive.workspacePath,
+      workspaceChanges: null, scannedWorkspace: undefined, loadingChanges: false,
     });
+    if (nextActive.workspacePath) {
+      void get().refreshWorkspaceChanges();
+    }
   },
 }));
 
@@ -2812,7 +2865,7 @@ async function executeSingleNodeDetailed(
 
   try {
     let extraAionContext = '';
-    if (state.aionEnabled && traceSummary.trim().length > 0) {
+    if (!state.workspacePath && state.aionEnabled && traceSummary.trim().length > 0) {
       const cached = options?.contextCache?.get(traceSummary);
       const lookup = cached ?? queryAionMemory(traceSummary, 3);
       options?.contextCache?.set(traceSummary, lookup);
@@ -2853,13 +2906,18 @@ async function executeSingleNodeDetailed(
       model: via ?? cfg.model,
       effort: via ? undefined : node.data.effort,
       isolatedWorker: options?.isolatedWorker,
+      roomId: state.activeConversationId,
     });
 
     if (useHaloStore.getState().activeConversationId !== state.activeConversationId) {
       return { status: 'error', text: null, error: 'Conversation changed' };
     }
     if (stoppedRuns.has(runId) || skippedRuns.has(runId)) throw new Error('Stopped by user.');
-    const finalText = result.text.trim();
+    const count = state.workspacePath ? result.reviewFiles ?? 0 : 0;
+    const finalText = result.text.trim().replace(/\[([^\]\n]+)\]\(\.\/([^()\n]+)\)/g, (link, label, file) =>
+      state.workspacePath && label === file ? '`' + file + '`' : link)
+      + (count ? '\n\n**Project review** · Proposed ' + count + (count === 1 ? ' file.' : ' files.') + ' Open Project for current changes.' : '');
+    if (count) state.setProjectOpen(true);
     const turn = options?.teamTurn && finalText ? { teamTurn: options.teamTurn, teamProvider: cfg.id } : {};
     useHaloStore.setState((s) => {
       const nextNodes: HaloNode[] = s.nodes.map((n) => {

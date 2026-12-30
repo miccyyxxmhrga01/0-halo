@@ -13,7 +13,7 @@ import {
   getNodesBoundingRect,
   measureUsableCanvasInsets,
 } from '../../lib/canvasViewport';
-import { pickWorkspaceFolder } from '../../lib/tauriBridge';
+
 import { useHaloStore } from '../../store/useHaloStore';
 import { AILogo } from '../AILogo';
 import { AINode } from './AINode';
@@ -32,7 +32,7 @@ const edgeTypes = {
 };
 
 function shortFolder(path: string | null): string {
-  if (!path) return 'Folder';
+  if (!path) return 'Project';
   const parts = path.split(/[\\/]/).filter(Boolean);
   return parts.length > 0 ? parts[parts.length - 1] : path;
 }
@@ -82,8 +82,8 @@ export function CanvasWorkspace({ showHud }: { showHud: boolean }) {
   const wireMode = useHaloStore((s) => s.wireMode);
   const setWireMode = useHaloStore((s) => s.setWireMode);
   const workspacePath = useHaloStore((s) => s.workspacePath);
-  const setWorkspacePath = useHaloStore((s) => s.setWorkspacePath);
-  const aionEnabled = useHaloStore((s) => s.aionEnabled);
+  const setProjectOpen = useHaloStore((s) => s.setProjectOpen);
+  const aionEnabled = useHaloStore((s) => s.aionEnabled && !s.workspacePath);
   const setAionEnabled = useHaloStore((s) => s.setAionEnabled);
   const openOutputBrowser = useHaloStore((s) => s.openOutputBrowser);
   const onNodesChange = useHaloStore((s) => s.onNodesChange);
@@ -259,11 +259,6 @@ export function CanvasWorkspace({ showHud }: { showHud: boolean }) {
     return () => observer.disconnect();
   }, [rfReady, nodesInitialized, fitToUsableBounds]);
 
-  const handlePickFolder = async () => {
-    const selected = await pickWorkspaceFolder();
-    if (selected) setWorkspacePath(selected);
-  };
-
   const gridVariant =
     canvasGrid === 'lines' ? BackgroundVariant.Lines : BackgroundVariant.Dots;
   const gridColor =
@@ -320,7 +315,7 @@ export function CanvasWorkspace({ showHud }: { showHud: boolean }) {
               >
                 <button
                   type="button"
-                  onClick={() => void handlePickFolder()}
+                  aria-label="Open Project" onClick={() => setProjectOpen(true)}
                   title={workspacePath ?? 'Open project folder'}
                   className="halo-press flex h-7 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium hover:bg-white/7"
                   style={{ color: 'var(--halo-text)' }}
@@ -375,7 +370,8 @@ export function CanvasWorkspace({ showHud }: { showHud: boolean }) {
                 <button
                   type="button"
                   onClick={() => setAionEnabled(!aionEnabled)}
-                  title="Toggle shared Aion Memory"
+                  disabled={Boolean(workspacePath)}
+                  title={workspacePath ? 'Automatic Aion lookup is off for local projects' : 'Toggle shared Aion Memory'}
                   className={`halo-press flex h-7 items-center gap-1.5 rounded-full px-2.5 text-[11px] font-medium ${
                     aionEnabled ? 'halo-cyan-pill' : 'hover:bg-white/7'
                   }`}

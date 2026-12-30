@@ -1,3 +1,4 @@
+mod projects;
 mod snapshot;
 mod accounts;
 mod aion;
@@ -125,6 +126,7 @@ async fn run_ai_prompt(
     state: State<'_, ActiveRuns>,
     locks: State<'_, WorkspaceLocks>,
     storage: State<'_, StorageState>,
+    projects: State<'_, projects::Projects>,
     request: RunRequest,
 ) -> Result<RunResult, String> {
     let provider_id = request.provider_id.clone();
@@ -132,7 +134,7 @@ async fn run_ai_prompt(
     let db_path = storage.db_path.clone();
     let started = Instant::now();
 
-    let result = execute_run(app, &state, &locks, request).await;
+    let result = execute_run(app, &state, &locks, &projects, request).await;
 
     let duration_ms = started.elapsed().as_millis() as u64;
     let status = if result.is_ok() { "ok" } else { "error" };
@@ -286,11 +288,16 @@ async fn browser_get_url(state: State<'_, BrowserState>) -> Result<Option<String
 pub fn run() {
     tauri::Builder::default()
         .manage(ActiveRuns::default())
+        .manage(projects::Projects::default())
         .manage(WorkspaceLocks::default())
         .manage(StorageState::new())
         .manage(BrowserState::default())
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
+            projects::create_project,
+            projects::open_project,
+            projects::project_details,
+            projects::review_project_edit,
             detect_providers,
             runner::list_agy_models,
             detect_extensions,

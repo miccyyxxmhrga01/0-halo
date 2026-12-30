@@ -267,6 +267,7 @@ export interface RunRequestPayload {
   model?: string;
   effort?: EffortLevel;
   isolatedWorker?: boolean;
+  roomId?: string;
 }
 
 export interface StreamEventPayload {
@@ -278,6 +279,7 @@ export interface StreamEventPayload {
 }
 
 export interface RunResultPayload {
+  reviewFiles?: number;
   text: string;
   exitCode: number;
 }
