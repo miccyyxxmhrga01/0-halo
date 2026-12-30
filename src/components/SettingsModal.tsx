@@ -19,9 +19,11 @@ import {
   Wrench,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
-import { pickWorkspaceFolder } from '../lib/tauriBridge';
+import { listAgyModels, pickWorkspaceFolder } from '../lib/tauriBridge';
 import { ALL_STRENGTHS, EFFORT_ORDER, useHaloStore } from '../store/useHaloStore';
 import type {
+  AccountUsageInfo,
+  BrandIcon,
   CanvasGridStyle,
   EffortLevel,
   ReplyStyle,
@@ -36,6 +38,32 @@ const API_FIELDS: { key: 'openai' | 'anthropic' | 'gemini_api'; label: string; p
   { key: 'anthropic', label: 'Anthropic / Claude API Key', placeholder: 'sk-ant-...' },
   { key: 'gemini_api', label: 'Gemini API Key', placeholder: 'AIza...' },
 ];
+
+const ACCOUNT_BRAND: Record<string, { brand: BrandIcon; color: string }> = {
+  agy: { brand: 'agy', color: '#A78BFA' },
+  claude: { brand: 'claude', color: '#D97757' },
+  codex: { brand: 'codex', color: '#10A37F' },
+  gemini: { brand: 'gemini', color: '#4E8CFF' },
+};
+
+function formatAccountSubtitle(acct: AccountUsageInfo): string {
+  const parts: string[] = [];
+  const percentMeters = acct.meters.filter((m) => m.remainingPercent !== null);
+  if (percentMeters.length > 0) {
+    parts.push(
+      percentMeters
+        .map((m) => `${m.label}: ${Math.round(m.remainingPercent as number)}%`)
+        .join(' · ')
+    );
+  }
+  if (acct.accountHint) {
+    parts.push(acct.accountHint);
+  } else if (percentMeters.length === 0 && acct.statusNote) {
+    parts.push(acct.statusNote);
+  }
+  parts.push(`${acct.runsToday} today / ${acct.runsWeek} wk`);
+  return parts.join(' · ');
+}
 
 const EFFORT_LABELS: Record<EffortLevel, string> = {
   low: 'Low',
@@ -253,6 +281,10 @@ export function SettingsModal() {
   const providerStatuses = useHaloStore((s) => s.providerStatuses);
   const scanningProviders = useHaloStore((s) => s.scanningProviders);
   const refreshProviders = useHaloStore((s) => s.refreshProviders);
+  const accountsUsage = useHaloStore((s) => s.accountsUsage);
+  const loadingAccounts = useHaloStore((s) => s.loadingAccounts);
+  const refreshAccountsUsage = useHaloStore((s) => s.refreshAccountsUsage);
+  const launchProviderLogin = useHaloStore((s) => s.launchProviderLogin);
 
   const plugins = useHaloStore((s) => s.plugins);
   const mcpServers = useHaloStore((s) => s.mcpServers);
@@ -287,6 +319,44 @@ export function SettingsModal() {
   });
   const [addingSkill, setAddingSkill] = useState(false);
   const [skillDraft, setSkillDraft] = useState({ name: '', description: '', instructions: '' });
+  const [loginMessage, setLoginMessage] = useState<{ text: string; isError: boolean } | null>(null);
+  const [launchingAccountId, setLaunchingAccountId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (open && section === 'connections' && accountsUsage.length === 0 && !loadingAccounts) {
+      void refreshAccountsUsage();
+    }
+  }, [open, section, accountsUsage.length, loadingAccounts, refreshAccountsUsage]);
+
+  useEffect(() => {
+    if (!loginMessage || loginMessage.isError) return;
+    const onFocus = () => {
+      void refreshAccountsUsage();
+    };
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [loginMessage, refreshAccountsUsage]);
+
+  const handleAccountLogin = async (providerId: string, name: string) => {
+    setLaunchingAccountId(providerId);
+    setLoginMessage(null);
+    try {
+      const msg = await launchProviderLogin(providerId);
+      setLoginMessage({
+        text: msg?.trim()
+          ? msg
+          : `Opened sign-in for ${name}. Finish signing in, then click Refresh or return to 0 - Halo.`,
+        isError: false,
+      });
+    } catch (err) {
+      setLoginMessage({
+        text: err instanceof Error ? err.message : `Could not start sign-in for ${name}.`,
+        isError: true,
+      });
+    } finally {
+      setLaunchingAccountId(null);
+    }
+  };
 
   useEffect(() => {
     if (!open) return;
@@ -1431,7 +1501,7 @@ export function SettingsModal() {
                     Providers & Apps
                   </h1>
                   <p className="mt-1 mb-0 text-sm" style={{ color: 'var(--halo-muted)' }}>
-                    Local AI tools detected by Rust, plus optional API keys for direct chat.
+                    Choose how each AI connects and check your accounts.
                   </p>
                 </div>
                 <div className="flex gap-2">
@@ -1445,14 +1515,156 @@ export function SettingsModal() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => void refreshProviders()}
-                    disabled={scanningProviders}
+                    onClick={() => {
+                      void refreshProviders();
+                      void refreshAccountsUsage();
+                    }}
+                    disabled={scanningProviders || loadingAccounts}
                     className="halo-btn-ghost flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-medium disabled:opacity-50"
                   >
-                    <RefreshCw className={`h-3.5 w-3.5 ${scanningProviders ? 'animate-spin' : ''}`} />
+                    <RefreshCw
+                      className={`h-3.5 w-3.5 ${
+                        scanningProviders || loadingAccounts ? 'animate-spin' : ''
+                      }`}
+                    />
                     Refresh
                   </button>
                 </div>
+              </div>
+
+              <AntigravityRoutes />
+
+              <div className="halo-surface overflow-hidden rounded-xl">
+                <div
+                  className="px-4 py-3.5"
+                  style={{ borderBottom: '1px solid var(--halo-border)' }}
+                >
+                  <div className="text-[13px] font-semibold" style={{ color: 'var(--halo-text-strong)' }}>
+                    Your AI Subscriptions (No API Key Needed)
+                  </div>
+                  <p className="mt-0.5 mb-0 text-xs" style={{ color: 'var(--halo-muted)' }}>
+                    Use your signed-in Claude, Codex, Gemini, or Antigravity account directly.
+                  </p>
+                </div>
+
+                {accountsUsage.length === 0 ? (
+                  <div className="px-4 py-5 text-xs" style={{ color: 'var(--halo-muted)' }}>
+                    {loadingAccounts
+                      ? 'Checking signed-in accounts...'
+                      : 'Click Refresh to check local AI subscriptions.'}
+                  </div>
+                ) : (
+                  accountsUsage.map((acct, idx) => {
+                    const meta = ACCOUNT_BRAND[acct.id] ?? {
+                      brand: 'custom' as BrandIcon,
+                      color: '#64748B',
+                    };
+                    const pillClass = acct.loggedIn
+                      ? 'bg-emerald-500/12 text-emerald-500'
+                      : acct.installed
+                        ? 'bg-amber-500/14 text-amber-500'
+                        : 'opacity-65';
+
+                    return (
+                      <div
+                        key={acct.id}
+                        className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
+                        style={
+                          idx < accountsUsage.length - 1
+                            ? { borderBottom: '1px solid var(--halo-border)' }
+                            : undefined
+                        }
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <AILogo brand={meta.brand} size={15} color={meta.color} />
+                            <span
+                              className="text-[13px] font-medium"
+                              style={{ color: 'var(--halo-text-strong)' }}
+                            >
+                              {acct.name}
+                            </span>
+                            <span
+                              className={`rounded-md px-2 py-0.5 text-[10px] font-medium ${pillClass}`}
+                              style={
+                                !acct.loggedIn && !acct.installed
+                                  ? {
+                                      background: 'var(--halo-chip-bg)',
+                                      color: 'var(--halo-muted)',
+                                    }
+                                  : undefined
+                              }
+                            >
+                              {acct.planLabel}
+                            </span>
+                          </div>
+                          <div
+                            className="mt-0.5 truncate text-[11px]"
+                            style={{ color: 'var(--halo-subtle)' }}
+                            title={formatAccountSubtitle(acct)}
+                          >
+                            {formatAccountSubtitle(acct)}
+                          </div>
+                        </div>
+
+                        <div className="shrink-0">
+                          {acct.installed && acct.canLogin && !acct.loggedIn ? (
+                            <button
+                              type="button"
+                              disabled={launchingAccountId === acct.id}
+                              onClick={() => void handleAccountLogin(acct.id, acct.name)}
+                              className="halo-cyan-pill halo-press h-7 rounded-lg px-3 text-[11px] font-semibold disabled:opacity-55"
+                            >
+                              {launchingAccountId === acct.id ? 'Opening...' : 'Sign In'}
+                            </button>
+                          ) : acct.installed && acct.canLogin && acct.loggedIn ? (
+                            <button
+                              type="button"
+                              disabled={launchingAccountId === acct.id}
+                              onClick={() => void handleAccountLogin(acct.id, acct.name)}
+                              className="halo-btn-ghost halo-press h-7 rounded-lg px-2.5 text-[11px] font-medium disabled:opacity-55"
+                            >
+                              {launchingAccountId === acct.id ? 'Opening...' : 'Switch / Re-login'}
+                            </button>
+                          ) : !acct.installed ? (
+                            <span
+                              className="rounded-md px-2 py-0.5 text-[11px] font-medium opacity-60"
+                              style={{
+                                background: 'var(--halo-chip-bg)',
+                                color: 'var(--halo-muted)',
+                              }}
+                            >
+                              Not found
+                            </span>
+                          ) : (
+                            <span
+                              className={`rounded-md px-2 py-0.5 text-[11px] font-medium ${
+                                acct.loggedIn
+                                  ? 'bg-emerald-500/12 text-emerald-500'
+                                  : 'opacity-70'
+                              }`}
+                            >
+                              {acct.loggedIn ? 'Signed in' : 'Installed'}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+
+                {loginMessage && (
+                  <div
+                    className="px-4 py-2.5 text-xs"
+                    style={{
+                      borderTop: '1px solid var(--halo-border)',
+                      background: 'var(--halo-input)',
+                      color: loginMessage.isError ? '#EF4444' : 'var(--halo-muted)',
+                    }}
+                  >
+                    {loginMessage.text}
+                  </div>
+                )}
               </div>
 
               <div className="halo-surface overflow-hidden rounded-xl">
@@ -1495,7 +1707,7 @@ export function SettingsModal() {
                         status.installed ? 'bg-emerald-500/12 text-emerald-500' : 'opacity-60'
                       }`}
                     >
-                      {status.installed ? 'Ready' : 'Missing'}
+                      {status.installed ? 'Installed' : 'Missing'}
                     </span>
                   </div>
                 ))}
@@ -1506,8 +1718,9 @@ export function SettingsModal() {
                   Optional API Keys
                 </div>
                 <p className="mt-0 mb-3 text-xs" style={{ color: 'var(--halo-muted)' }}>
-                  Adding a key switches ChatGPT, Claude App, or Gemini App from open-app handoff to
-                  automatic replies. Keys stay local on your PC.
+                  Only needed if you aren&apos;t using your signed-in CLI plan. Adding a key switches
+                  ChatGPT, Claude App, or Gemini App to direct API replies. Keys stay local on your
+                  PC.
                 </p>
                 <div className="space-y-3">
                   {API_FIELDS.map(({ key, label, placeholder }) => (
@@ -1531,5 +1744,80 @@ export function SettingsModal() {
         </div>
       </main>
     </div>
+  );
+}
+
+function AntigravityRoutes() {
+  const roles = useHaloStore(s => s.roleConfigs);
+  const setModel = useHaloStore(s => s.setAgyModel);
+  const busy = useHaloStore(s => Object.keys(s.runProgress).length > 0);
+  const [models, setModels] = useState<[string, string][]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    let current = true;
+    setLoading(true);
+    setError('');
+    listAgyModels().then(list => {
+      if (current) setModels(list);
+    }).catch(err => {
+      if (current) { setModels([]); setError(String(err)); }
+    }).finally(() => { if (current) setLoading(false); });
+    return () => { current = false; };
+  }, [attempt]);
+
+  const ids = ['claude', 'gemini'] as const;
+  const options = (id: typeof ids[number]) => models.filter(([key]) => key.startsWith(id + '-'));
+  const preferred = (id: typeof ids[number]) => {
+    const available = options(id);
+    return available.find(([key]) => key.endsWith('-low') &&
+      (id === 'gemini' || key.includes('sonnet'))) ?? available[0];
+  };
+  const canUseBoth = ids.every(id => roles[id]?.connectionKind === 'cli' && preferred(id) && !roles[id].agyModel);
+  return (
+    <section className="halo-surface rounded-xl p-4" aria-label="Antigravity connections">
+      <div className="flex items-center gap-2">
+        <AILogo brand="agy" size={17} />
+        <h2 className="m-0 flex-1 text-[14px] font-semibold" style={{color:'var(--halo-text-strong)'}}>Claude and Gemini via Antigravity</h2>
+        <button type="button" disabled={loading} title="Refresh Antigravity models"
+          onClick={() => setAttempt(v => v + 1)} className="halo-btn-ghost rounded-lg p-1.5">
+          <RefreshCw className={`size-3.5 ${loading ? 'animate-spin' : ''}`} />
+        </button>
+      </div>
+      <p className="mb-3 mt-1 text-xs leading-relaxed" style={{color:'var(--halo-muted)'}}>
+        Choose a model to send that card’s future prompts and context through your Antigravity account. Choose Native CLI to switch back.
+      </p>
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        {ids.map(id => {
+          const current = roles[id]?.agyModel ?? '';
+          const available = options(id);
+          return (
+            <label className="min-w-0 text-xs font-medium" key={id}>
+              {roles[id]?.name}
+              <select className="halo-input mt-1 block w-full truncate rounded-lg px-2 py-2 text-xs"
+                aria-label={`${roles[id]?.name} connection`} value={current}
+                disabled={busy || roles[id]?.connectionKind !== 'cli'}
+                onChange={e => setModel(id, e.target.value)}>
+                <option value="">Native CLI</option>
+                {current && !available.some(([key]) => key === current) &&
+                  <option value={current}>{current} · {loading ? 'checking' : 'unavailable'}</option>}
+                {available.map(([key, title]) => <option key={key} value={key}>{title} · Agy</option>)}
+              </select>
+            </label>
+          );
+        })}
+      </div>
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs" style={{color:'var(--halo-muted)'}}>
+        <span role="status">{busy ? 'Finish the active run to change connections.' : loading ? 'Looking up models…' :
+          error || (models.length ? `${models.length} models listed by Antigravity` : 'No compatible models found.')}</span>
+        {canUseBoth && !loading && <button type="button" disabled={busy}
+          className="halo-cyan-pill rounded-lg px-3 py-2 font-medium disabled:opacity-50"
+          title={ids.map(id => preferred(id)?.[1]).join(' + ')}
+          onClick={() => ids.forEach(id => { const pick = preferred(id); if (pick) setModel(id, pick[0]); })}>
+          Use both via Agy
+        </button>}
+      </div>
+    </section>
   );
 }

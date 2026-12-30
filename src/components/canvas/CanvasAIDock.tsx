@@ -37,7 +37,10 @@ export function CanvasAIDock() {
 
   return (
     <Panel position="bottom-center" className="!mb-4">
-      <div className="halo-glass halo-slide-up flex items-center gap-1 rounded-2xl p-1">
+      <div
+        data-halo-dock="true"
+        className="halo-glass halo-slide-up flex items-center gap-1 rounded-2xl p-1"
+      >
         {/* Manual New Window button */}
         <button
           type="button"

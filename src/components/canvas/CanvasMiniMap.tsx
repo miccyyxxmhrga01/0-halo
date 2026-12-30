@@ -7,9 +7,10 @@ export function CanvasMiniMap() {
   const showMiniMapPref = useHaloStore((s) => s.generalPrefs.showMiniMap);
   const updateGeneralPrefs = useHaloStore((s) => s.updateGeneralPrefs);
   const resolvedTheme = useHaloStore((s) => s.resolvedTheme);
+  const requestFitAll = useHaloStore((s) => s.requestFitAll);
   const [hoverZoom, setHoverZoom] = useState(false);
 
-  const { fitView, zoomIn, zoomOut, zoomTo } = useReactFlow();
+  const { zoomIn, zoomOut, zoomTo } = useReactFlow();
   const { zoom } = useViewport();
 
   const zoomPercent = Math.round(zoom * 100);
@@ -99,7 +100,7 @@ export function CanvasMiniMap() {
           <div className="flex items-center gap-0.5">
             <button
               type="button"
-              onClick={() => void fitView({ duration: 280, padding: 0.38, maxZoom: 1.05 })}
+              onClick={() => requestFitAll()}
               title="Fit all cards"
               className="halo-press flex h-6 w-6 items-center justify-center rounded-md hover:bg-white/8"
               style={{ color: 'var(--halo-muted)' }}

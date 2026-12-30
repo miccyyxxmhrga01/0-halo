@@ -1875,6 +1875,7 @@ dependencies = [
 name = "o_halo"
 version = "1.0.0"
 dependencies = [
+ "base64 0.22.1",
  "reqwest 0.12.28",
  "rusqlite",
  "serde",
@@ -1883,6 +1884,7 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-dialog",
  "tokio",
+ "url",
 ]
 
 [[package]]

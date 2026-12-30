@@ -1,3 +1,4 @@
+use base64::Engine;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::HashMap;
@@ -80,6 +81,42 @@ pub struct StreamEvent {
 pub struct RunResult {
     pub text: String,
     pub exit_code: i32,
+}
+
+fn parse_agy_models(output: &str) -> Vec<(String, String)> {
+    let mut models = Vec::new();
+    for line in output.lines() {
+        let Some((id, title)) = line.trim().split_once(char::is_whitespace) else { continue };
+        let title = title.trim();
+        if !(id.starts_with("claude-") || id.starts_with("gemini-"))
+            || !id.bytes().all(|c| c.is_ascii_alphanumeric() || b"-._".contains(&c))
+            || id.len() > 96 || title.is_empty() || title.len() > 120
+            || title.chars().any(char::is_control)
+            || models.iter().any(|(key, _)| key == id)
+        {
+            continue;
+        }
+        models.push((id.to_owned(), title.to_owned()));
+    }
+    models
+}
+
+#[tauri::command]
+pub async fn list_agy_models() -> Result<Vec<(String, String)>, String> {
+    let path = tokio::task::spawn_blocking(|| find_cli_path("agy"))
+        .await.map_err(|_| "Could not check Antigravity.")?
+        .ok_or("Antigravity CLI is not installed.")?;
+    let mut cmd = TokioCommand::new(path);
+    cmd.arg("models").stdin(Stdio::null()).kill_on_drop(true);
+    #[cfg(target_os = "windows")]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    let output = tokio::time::timeout(Duration::from_secs(18), cmd.output())
+        .await.map_err(|_| "Antigravity took too long. Try again.")?
+        .map_err(|_| "Unable to start Antigravity CLI.")?;
+    if !output.status.success() {
+        return Err("Cannot list models. Check your Antigravity sign-in.".into());
+    }
+    Ok(parse_agy_models(&String::from_utf8_lossy(&output.stdout)))
 }
 
 pub fn find_cli_path(executable: &str) -> Option<String> {
@@ -169,6 +206,131 @@ fn effort_instruction(effort: Option<&str>) -> Option<&'static str> {
         Some("max") => Some("Effort: max. Analyze deeply, double-check all details, and deliver your strongest result."),
         _ => None,
     }
+}
+
+const AGY_PROMPT_MAX_CHARS: usize = 22_000;
+const AGY_PROMPT_HEAD_CHARS: usize = 4_000;
+const AGY_PROMPT_TAIL_CHARS: usize = 17_000;
+const MAX_LOCAL_IMAGE_BYTES: u64 = 15 * 1024 * 1024;
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalImagePayload {
+    pub data_url: String,
+    pub mime_type: String,
+    pub file_name: String,
+    pub size_bytes: u64,
+}
+
+fn cap_prompt_chars(prompt: &str, max_chars: usize, head_chars: usize, tail_chars: usize) -> String {
+    let total_chars = prompt.chars().count();
+    if total_chars <= max_chars {
+        return prompt.to_string();
+    }
+    let head: String = prompt.chars().take(head_chars).collect();
+    let tail_start_char = total_chars.saturating_sub(tail_chars);
+    let tail: String = prompt.chars().skip(tail_start_char).collect();
+    format!("{head}\n...[truncated older context]...\n{tail}")
+}
+
+fn percent_decode_basic(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let (Some(h), Some(l)) = (
+                (bytes[i + 1] as char).to_digit(16),
+                (bytes[i + 2] as char).to_digit(16),
+            ) {
+                out.push(((h << 4) | l) as u8);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).to_string()
+}
+
+fn parse_local_file_path(raw: &str) -> std::path::PathBuf {
+    let trimmed = raw.trim().trim_matches('"');
+    if trimmed.to_ascii_lowercase().starts_with("file://") {
+        if let Ok(parsed) = url::Url::parse(trimmed) {
+            if let Ok(path) = parsed.to_file_path() {
+                return path;
+            }
+        }
+        // Fallback manual stripping for unusual file:/// URLs
+        let without_scheme = if trimmed.len() >= 8 && trimmed[..8].eq_ignore_ascii_case("file:///") {
+            &trimmed[8..]
+        } else {
+            &trimmed[7..]
+        };
+        let decoded = percent_decode_basic(without_scheme);
+        let stripped = if decoded.starts_with('/')
+            && decoded.as_bytes().get(2) == Some(&b':')
+        {
+            &decoded[1..]
+        } else {
+            decoded.as_str()
+        };
+        return std::path::PathBuf::from(stripped);
+    }
+    std::path::PathBuf::from(trimmed)
+}
+
+pub fn read_local_image_sync(raw_path: &str) -> Result<LocalImagePayload, String> {
+    let path = parse_local_file_path(raw_path);
+    if !path.is_file() {
+        return Err(format!("Image file not found: {}", path.display()));
+    }
+
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .unwrap_or_default();
+
+    let mime_type = match ext.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        "gif" => "image/gif",
+        "svg" => "image/svg+xml",
+        _ => {
+            return Err(format!(
+                "Unsupported image extension '.{ext}'. Allowed: png, jpg, jpeg, webp, gif, svg."
+            ));
+        }
+    };
+
+    let meta = std::fs::metadata(&path)
+        .map_err(|err| format!("Failed to inspect image file '{}': {err}", path.display()))?;
+    let size_bytes = meta.len();
+    if size_bytes > MAX_LOCAL_IMAGE_BYTES {
+        return Err(format!(
+            "Image file exceeds 15 MB limit ({} bytes).",
+            size_bytes
+        ));
+    }
+
+    let bytes = std::fs::read(&path)
+        .map_err(|err| format!("Failed to read image file '{}': {err}", path.display()))?;
+    let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
+    let file_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("image")
+        .to_string();
+
+    Ok(LocalImagePayload {
+        data_url: format!("data:{mime_type};base64,{b64}"),
+        mime_type: mime_type.to_string(),
+        file_name,
+        size_bytes,
+    })
 }
 
 fn build_combined_prompt(
@@ -321,7 +483,12 @@ fn resolve_cli_invocation(req: &RunRequest) -> Result<(String, Vec<String>, bool
                     }
                 }
                 args.push("--print".to_string());
-                args.push(combined_prompt);
+                args.push(cap_prompt_chars(
+                    &combined_prompt,
+                    AGY_PROMPT_MAX_CHARS,
+                    AGY_PROMPT_HEAD_CHARS,
+                    AGY_PROMPT_TAIL_CHARS,
+                ));
                 uses_stdin = false;
             }
             _ => {}
@@ -821,6 +988,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn agy_model_list_accepts_unique_family_ids_and_ignores_diagnostics() {
+        let result = parse_agy_models("Fetching models...\nclaude-test\tClaude Test\n\
+            gemini-example    Gemini Test\r\nclaude-test duplicate\n--help bad\n\
+            gemini-bad;token Test\nother-test Another\n");
+        assert_eq!(result, vec![
+            ("claude-test".to_string(), "Claude Test".to_string()),
+            ("gemini-example".to_string(), "Gemini Test".to_string()),
+        ]);
+    }
+
+    #[test]
     fn splits_quoted_cli_tokens() {
         let tokens = split_command_tokens("ollama run \"llama 3.2\" --verbose");
         assert_eq!(tokens, vec!["ollama", "run", "llama 3.2", "--verbose"]);
@@ -852,6 +1030,59 @@ mod tests {
         assert!(!res.is_git_repo);
         assert!(res.files.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn read_local_image_validates_and_encodes() {
+        let dir = std::env::temp_dir().join("ohalo_img_test");
+        let _ = std::fs::create_dir_all(&dir);
+
+        let svg_path = dir.join("sample image.svg");
+        let svg_bytes = b"<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>";
+        std::fs::write(&svg_path, svg_bytes).expect("write svg");
+
+        let payload = read_local_image_sync(&svg_path.to_string_lossy()).expect("read svg");
+        assert_eq!(payload.mime_type, "image/svg+xml");
+        assert_eq!(payload.file_name, "sample image.svg");
+        assert_eq!(payload.size_bytes, svg_bytes.len() as u64);
+        assert!(payload.data_url.starts_with("data:image/svg+xml;base64,"));
+
+        let png_path = dir.join("tiny.png");
+        let png_bytes = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+        std::fs::write(&png_path, png_bytes).expect("write png");
+        let png_payload = read_local_image_sync(&png_path.to_string_lossy()).expect("read png");
+        assert_eq!(png_payload.mime_type, "image/png");
+        assert!(png_payload.data_url.starts_with("data:image/png;base64,"));
+
+        // Verify file:// URL handling with spaces
+        if let Ok(file_url) = url::Url::from_file_path(&svg_path) {
+            let from_url = read_local_image_sync(file_url.as_str()).expect("read via file url");
+            assert_eq!(from_url.file_name, "sample image.svg");
+        }
+
+        // Reject unsupported extension
+        let txt_path = dir.join("notes.txt");
+        std::fs::write(&txt_path, b"hello").expect("write txt");
+        assert!(read_local_image_sync(&txt_path.to_string_lossy()).is_err());
+
+        // Reject missing file
+        let missing = dir.join("does-not-exist.png");
+        assert!(read_local_image_sync(&missing.to_string_lossy()).is_err());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cap_prompt_preserves_utf8_and_bounds() {
+        let short = "hello world";
+        assert_eq!(cap_prompt_chars(short, 100, 20, 50), short);
+
+        let long = format!("{}{}{}", "a".repeat(5_000), "é".repeat(15_000), "z".repeat(5_000));
+        let capped = cap_prompt_chars(&long, 22_000, 4_000, 17_000);
+        assert!(capped.contains("[truncated older context]"));
+        assert!(capped.starts_with(&"a".repeat(4_000)));
+        assert!(capped.ends_with(&"z".repeat(5_000)));
+        assert!(capped.chars().count() < 21_100);
     }
 
     #[tokio::test]

@@ -170,6 +170,7 @@ export function Sidebar() {
       </button>
 
       <aside
+        data-halo-sidebar="true"
         aria-hidden={!sidebarOpen}
         className={`halo-glass halo-drawer fixed top-3 bottom-3 left-3 z-30 flex w-[240px] flex-col rounded-2xl p-2.5 ${
           sidebarOpen ? 'halo-drawer-open' : 'halo-drawer-closed'

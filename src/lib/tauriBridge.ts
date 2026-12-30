@@ -2,10 +2,13 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { open } from '@tauri-apps/plugin-dialog';
 import type {
+  AccountUsageInfo,
   AionQueryResult,
   AionSaveResult,
+  BrowserSyncRequest,
   Conversation,
   DetectedExtensions,
+  LocalImagePayload,
   ProviderStatus,
   RunRequestPayload,
   RunResultPayload,
@@ -208,4 +211,144 @@ export async function getWorkspaceChanges(workspacePath: string): Promise<Worksp
     console.error('get_workspace_changes failed', err);
     return { isGitRepo: false, files: [] };
   }
+}
+
+// ---- Accounts & usage ----
+
+const FALLBACK_ACCOUNTS: AccountUsageInfo[] = [
+  {
+    id: 'agy',
+    name: 'Antigravity',
+    installed: false,
+    loggedIn: false,
+    planLabel: 'Desktop app',
+    accountHint: null,
+    statusNote: 'Open desktop app to check',
+    meters: [],
+    runsToday: 0,
+    runsWeek: 0,
+    canLogin: false,
+  },
+  {
+    id: 'claude',
+    name: 'Claude Code',
+    installed: false,
+    loggedIn: false,
+    planLabel: 'Desktop app',
+    accountHint: null,
+    statusNote: 'Open desktop app to check',
+    meters: [],
+    runsToday: 0,
+    runsWeek: 0,
+    canLogin: false,
+  },
+  {
+    id: 'codex',
+    name: 'Codex',
+    installed: false,
+    loggedIn: false,
+    planLabel: 'Desktop app',
+    accountHint: null,
+    statusNote: 'Open desktop app to check',
+    meters: [],
+    runsToday: 0,
+    runsWeek: 0,
+    canLogin: false,
+  },
+  {
+    id: 'gemini',
+    name: 'Gemini CLI',
+    installed: false,
+    loggedIn: false,
+    planLabel: 'Desktop app',
+    accountHint: null,
+    statusNote: 'Open desktop app to check',
+    meters: [],
+    runsToday: 0,
+    runsWeek: 0,
+    canLogin: false,
+  },
+];
+
+export async function getAccountsAndUsage(): Promise<AccountUsageInfo[]> {
+  if (!isTauriRuntime()) {
+    return FALLBACK_ACCOUNTS;
+  }
+  try {
+    return await invoke<AccountUsageInfo[]>('get_accounts_and_usage');
+  } catch (err) {
+    console.error('get_accounts_and_usage failed', err);
+    return FALLBACK_ACCOUNTS;
+  }
+}
+
+export async function launchProviderLogin(providerId: string): Promise<string> {
+  if (!isTauriRuntime()) {
+    throw new Error('Open 0 - Halo as a desktop app to sign in to local AI accounts.');
+  }
+  return await invoke<string>('launch_provider_login', { providerId });
+}
+
+// ---- Local image reading ----
+
+export async function readLocalImage(path: string): Promise<LocalImagePayload> {
+  if (!isTauriRuntime()) {
+    throw new Error('Open 0 - Halo as a desktop app to preview local image files.');
+  }
+  return await invoke<LocalImagePayload>('read_local_image', { path });
+}
+
+// ---- Embedded browser (native WebView2) ----
+
+export async function browserSync(request: BrowserSyncRequest): Promise<string> {
+  if (!isTauriRuntime()) {
+    return request.url ?? '';
+  }
+  return await invoke<string>('browser_sync', { request });
+}
+
+export async function browserNavigate(url: string): Promise<string> {
+  if (!isTauriRuntime()) {
+    return url;
+  }
+  return await invoke<string>('browser_navigate', { url });
+}
+
+export async function browserAction(
+  action: 'back' | 'forward' | 'reload' | 'hide' | 'close'
+): Promise<void> {
+  if (!isTauriRuntime()) return;
+  try {
+    await invoke('browser_action', { action });
+  } catch (err) {
+    console.error(`browser_action(${action}) failed`, err);
+  }
+}
+
+export async function browserGetUrl(): Promise<string | null> {
+  if (!isTauriRuntime()) {
+    return null;
+  }
+  try {
+    return await invoke<string | null>('browser_get_url');
+  } catch (err) {
+    console.error('browser_get_url failed', err);
+    return null;
+  }
+}
+
+export async function subscribeBrowserUrl(
+  handler: (url: string) => void
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+  return await listen<string>('halo-browser-url', (event) => {
+    handler(event.payload);
+  });
+}
+
+export async function listAgyModels(): Promise<[string, string][]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<[string, string][]>('list_agy_models');
 }

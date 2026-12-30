@@ -37,7 +37,7 @@ export type ApiProviderKind = 'openai' | 'anthropic' | 'gemini_api' | 'openai_co
 
 export type WireMode = 'auto' | 'manual';
 
-export type OutputTab = 'answer' | 'preview' | 'changes' | 'trace';
+export type OutputTab = 'answer' | 'preview' | 'browser' | 'changes' | 'trace';
 
 export type NodeRunStatus = 'idle' | 'queued' | 'running' | 'waiting_app' | 'done' | 'error';
 
@@ -66,6 +66,7 @@ export interface AIRoleConfig {
   enabled: boolean;
   effort: EffortLevel;
   connectionKind: ConnectionKind;
+  agyModel?: string;
   cliCommand?: string;
   apiProvider?: ApiProviderKind;
   apiBaseUrl?: string;
@@ -149,6 +150,10 @@ export interface CardMessage {
   text: string;
   timestamp: string;
   streaming?: boolean;
+  viaAgy?: string;
+  // Links a direct worker reply and the completed lead review to one user message.
+  teamTurn?: string;
+  teamProvider?: ProviderId;
 }
 
 export type WindowRole = 'lead' | 'worker' | 'standalone';
@@ -209,6 +214,7 @@ export interface WorkspaceChanges {
 export interface OutputNodeData extends Record<string, unknown> {
   title: string;
   hasOutput: boolean;
+  review?: { received: number; total: number; seconds: number };
   summary: string;
   answerMarkdown: string;
   previewHtml: string;
@@ -274,4 +280,41 @@ export interface StreamEventPayload {
 export interface RunResultPayload {
   text: string;
   exitCode: number;
+}
+
+export interface UsageMeter {
+  label: string;
+  remainingPercent: number | null;
+  resetsAt: string | null;
+  detail: string | null;
+}
+
+export interface AccountUsageInfo {
+  id: string;
+  name: string;
+  installed: boolean;
+  loggedIn: boolean;
+  planLabel: string;
+  accountHint: string | null;
+  statusNote: string | null;
+  meters: UsageMeter[];
+  runsToday: number;
+  runsWeek: number;
+  canLogin: boolean;
+}
+
+export interface LocalImagePayload {
+  dataUrl: string;
+  mimeType: string;
+  fileName: string;
+  sizeBytes: number;
+}
+
+export interface BrowserSyncRequest {
+  url?: string | null;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  visible: boolean;
 }

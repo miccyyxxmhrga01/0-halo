@@ -1,17 +1,28 @@
+mod accounts;
 mod aion;
+mod browser;
 mod extensions;
 mod runner;
 mod storage;
 
+use accounts::{AccountUsageInfo};
 use aion::{query_aion, save_to_aion, AionQueryResult, AionSaveRequest, AionSaveResult};
+use browser::{
+    control_browser, navigate_browser, sync_browser, BrowserState, BrowserSyncRequest,
+};
 use extensions::{scan_all_extensions, DetectedExtensions};
 use runner::{
-    execute_run, find_cli_path, get_workspace_changes_sync, open_external_target, ActiveRuns,
-    RunRequest, RunResult, WorkspaceChanges, WorkspaceLocks,
+    execute_run, find_cli_path, get_workspace_changes_sync, open_external_target,
+    read_local_image_sync, ActiveRuns, LocalImagePayload, RunRequest, RunResult, WorkspaceChanges,
+    WorkspaceLocks,
 };
 use serde::Serialize;
 use std::path::PathBuf;
-use storage::{load_all, remove_conversation, upsert_conversation, StorageState, StoredConversation};
+use std::time::Instant;
+use storage::{
+    load_all, record_usage_event, remove_conversation, upsert_conversation, StorageState,
+    StoredConversation,
+};
 use tauri::{AppHandle, State};
 
 #[derive(Debug, Clone, Serialize)]
@@ -112,9 +123,24 @@ async fn run_ai_prompt(
     app: AppHandle,
     state: State<'_, ActiveRuns>,
     locks: State<'_, WorkspaceLocks>,
+    storage: State<'_, StorageState>,
     request: RunRequest,
 ) -> Result<RunResult, String> {
-    execute_run(app, &state, &locks, request).await
+    let provider_id = request.provider_id.clone();
+    let model = request.model.clone();
+    let db_path = storage.db_path.clone();
+    let started = Instant::now();
+
+    let result = execute_run(app, &state, &locks, request).await;
+
+    let duration_ms = started.elapsed().as_millis() as u64;
+    let status = if result.is_ok() { "ok" } else { "error" };
+    let _ = tokio::task::spawn_blocking(move || {
+        let _ = record_usage_event(&db_path, &provider_id, model.as_deref(), status, duration_ms);
+    })
+    .await;
+
+    result
 }
 
 #[tauri::command]
@@ -132,8 +158,10 @@ async fn cancel_run(state: State<'_, ActiveRuns>, run_id: String) -> Result<bool
 }
 
 #[tauri::command]
-fn open_external(target: String) -> Result<(), String> {
-    open_external_target(&target)
+async fn open_external(target: String) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || open_external_target(&target))
+        .await
+        .map_err(|err| format!("Failed to open external target: {err}"))?
 }
 
 #[tauri::command]
@@ -187,15 +215,83 @@ async fn get_workspace_changes(workspace_path: String) -> Result<WorkspaceChange
         .map_err(|err| format!("Failed to inspect workspace changes: {err}"))?
 }
 
+#[tauri::command]
+async fn get_accounts_and_usage(
+    storage: State<'_, StorageState>,
+) -> Result<Vec<AccountUsageInfo>, String> {
+    let db_path = storage.db_path.clone();
+    Ok(accounts::get_accounts_and_usage(&db_path).await)
+}
+
+#[tauri::command]
+async fn launch_provider_login(provider_id: String) -> Result<String, String> {
+    tokio::task::spawn_blocking(move || accounts::launch_provider_login(&provider_id))
+        .await
+        .map_err(|err| format!("Failed to launch sign-in: {err}"))?
+}
+
+#[tauri::command]
+async fn read_local_image(path: String) -> Result<LocalImagePayload, String> {
+    tokio::task::spawn_blocking(move || read_local_image_sync(&path))
+        .await
+        .map_err(|err| format!("Failed to read local image: {err}"))?
+}
+
+#[tauri::command]
+async fn browser_sync(
+    app: AppHandle,
+    state: State<'_, BrowserState>,
+    request: BrowserSyncRequest,
+) -> Result<String, String> {
+    let _guard = state.op_lock.lock().await;
+    let state_owned = state.inner().clone();
+    tokio::task::spawn_blocking(move || sync_browser(&app, &state_owned, request))
+        .await
+        .map_err(|err| format!("Failed to sync browser view: {err}"))?
+}
+
+#[tauri::command]
+async fn browser_navigate(
+    app: AppHandle,
+    state: State<'_, BrowserState>,
+    url: String,
+) -> Result<String, String> {
+    let _guard = state.op_lock.lock().await;
+    let state_owned = state.inner().clone();
+    tokio::task::spawn_blocking(move || navigate_browser(&app, &state_owned, &url))
+        .await
+        .map_err(|err| format!("Failed to navigate browser: {err}"))?
+}
+
+#[tauri::command]
+async fn browser_action(
+    app: AppHandle,
+    state: State<'_, BrowserState>,
+    action: String,
+) -> Result<(), String> {
+    let _guard = state.op_lock.lock().await;
+    let state_owned = state.inner().clone();
+    tokio::task::spawn_blocking(move || control_browser(&app, &state_owned, &action))
+        .await
+        .map_err(|err| format!("Failed to control browser: {err}"))?
+}
+
+#[tauri::command]
+async fn browser_get_url(state: State<'_, BrowserState>) -> Result<Option<String>, String> {
+    Ok(state.last_url.lock().ok().and_then(|g| g.clone()))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .manage(ActiveRuns::default())
         .manage(WorkspaceLocks::default())
         .manage(StorageState::new())
+        .manage(BrowserState::default())
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             detect_providers,
+            runner::list_agy_models,
             detect_extensions,
             run_ai_prompt,
             cancel_run,
@@ -205,7 +301,14 @@ pub fn run() {
             delete_conversation_db,
             query_aion_memory,
             save_output_to_aion,
-            get_workspace_changes
+            get_workspace_changes,
+            get_accounts_and_usage,
+            launch_provider_login,
+            read_local_image,
+            browser_sync,
+            browser_navigate,
+            browser_action,
+            browser_get_url
         ])
         .run(tauri::generate_context!())
         .expect("error while running 0 - Halo");

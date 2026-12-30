@@ -1,5 +1,6 @@
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -76,6 +77,14 @@ pub fn init_db(path: &Path) -> Result<Connection, String> {
              nodes_json TEXT NOT NULL,
              edges_json TEXT NOT NULL,
              updated_ts INTEGER NOT NULL
+         );
+         CREATE TABLE IF NOT EXISTS usage_events (
+             id INTEGER PRIMARY KEY AUTOINCREMENT,
+             provider_id TEXT NOT NULL,
+             model TEXT,
+             status TEXT NOT NULL,
+             duration_ms INTEGER NOT NULL,
+             created_ts INTEGER NOT NULL
          );",
     )
     .map_err(|err| format!("Failed to initialize SQLite schema: {err}"))?;
@@ -162,6 +171,71 @@ pub fn remove_conversation(path: &Path, id: &str) -> Result<(), String> {
     Ok(())
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct ProviderRunCounts {
+    pub today: u32,
+    pub week: u32,
+}
+
+pub fn record_usage_event(
+    path: &Path,
+    provider_id: &str,
+    model: Option<&str>,
+    status: &str,
+    duration_ms: u64,
+) -> Result<(), String> {
+    let conn = init_db(path)?;
+    let ts = unix_ms();
+    conn.execute(
+        "INSERT INTO usage_events (provider_id, model, status, duration_ms, created_ts)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![provider_id, model, status, duration_ms as i64, ts],
+    )
+    .map_err(|err| format!("Failed to record usage event: {err}"))?;
+    Ok(())
+}
+
+pub fn get_usage_counts(path: &Path) -> Result<HashMap<String, ProviderRunCounts>, String> {
+    let conn = init_db(path)?;
+    let now = unix_ms();
+    let day_cutoff = now.saturating_sub(86_400_000);
+    let week_cutoff = now.saturating_sub(604_800_000);
+
+    let mut stmt = conn
+        .prepare(
+            "SELECT provider_id,
+                    SUM(CASE WHEN created_ts >= ?1 THEN 1 ELSE 0 END) AS today_count,
+                    COUNT(*) AS week_count
+             FROM usage_events
+             WHERE created_ts >= ?2
+             GROUP BY provider_id",
+        )
+        .map_err(|err| format!("Failed to prepare usage count query: {err}"))?;
+
+    let rows = stmt
+        .query_map(params![day_cutoff, week_cutoff], |row| {
+            let provider_id: String = row.get(0)?;
+            let today: i64 = row.get(1)?;
+            let week: i64 = row.get(2)?;
+            Ok((
+                provider_id,
+                ProviderRunCounts {
+                    today: today.max(0) as u32,
+                    week: week.max(0) as u32,
+                },
+            ))
+        })
+        .map_err(|err| format!("Failed to query usage counts: {err}"))?;
+
+    let mut map = HashMap::new();
+    for item in rows {
+        let (provider_id, counts) =
+            item.map_err(|err| format!("Failed to read usage count row: {err}"))?;
+        map.insert(provider_id, counts);
+    }
+    Ok(map)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -207,6 +281,47 @@ mod tests {
         remove_conversation(&db, "c-1").expect("delete should succeed");
         let loaded_empty = load_all(&db).expect("load after delete should succeed");
         assert!(loaded_empty.is_empty());
+
+        if let Some(parent) = db.parent() {
+            let _ = fs::remove_dir_all(parent);
+        }
+    }
+
+    #[test]
+    fn usage_events_counts_round_trip() {
+        let db = temp_db_path("usage_events");
+        record_usage_event(&db, "claude", Some("claude-sonnet-4"), "ok", 1200)
+            .expect("insert claude ok");
+        record_usage_event(&db, "claude", None, "error", 450).expect("insert claude error");
+        record_usage_event(&db, "codex", Some("o3"), "ok", 900).expect("insert codex ok");
+
+        // Insert older events directly to test 24h vs 7d boundaries
+        {
+            let conn = init_db(&db).expect("reopen db");
+            let now = unix_ms();
+            let three_days_ago = now - (3 * 86_400_000);
+            let ten_days_ago = now - (10 * 86_400_000);
+            conn.execute(
+                "INSERT INTO usage_events (provider_id, model, status, duration_ms, created_ts)
+                 VALUES (?1, NULL, 'ok', 100, ?2)",
+                params!["claude", three_days_ago],
+            )
+            .expect("insert 3d old event");
+            conn.execute(
+                "INSERT INTO usage_events (provider_id, model, status, duration_ms, created_ts)
+                 VALUES (?1, NULL, 'ok', 100, ?2)",
+                params!["claude", ten_days_ago],
+            )
+            .expect("insert 10d old event");
+        }
+
+        let counts = get_usage_counts(&db).expect("get counts");
+        let claude = counts.get("claude").expect("claude counts");
+        assert_eq!(claude.today, 2);
+        assert_eq!(claude.week, 3);
+        let codex = counts.get("codex").expect("codex counts");
+        assert_eq!(codex.today, 1);
+        assert_eq!(codex.week, 1);
 
         if let Some(parent) = db.parent() {
             let _ = fs::remove_dir_all(parent);

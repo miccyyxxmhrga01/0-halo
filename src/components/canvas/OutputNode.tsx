@@ -1,26 +1,50 @@
+import { CompactMarkdown } from '../CompactMarkdown';
 import {
   Handle,
   NodeResizer,
   Position,
-  useReactFlow,
   type Node,
   type NodeProps,
 } from '@xyflow/react';
-import { Maximize2, Play, X } from 'lucide-react';
-import { useState } from 'react';
+import { ExternalLink, Globe, Maximize2, Play, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { extractUrls, parseMessageSegments } from '../../lib/orchestratorUtils';
+import { openExternalTarget } from '../../lib/tauriBridge';
 import { useHaloStore } from '../../store/useHaloStore';
 import type { OutputNodeData } from '../../types/halo';
+import { MediaImage } from '../MediaImage';
 
 type OutputNodeType = Node<OutputNodeData, 'outputCard'>;
 
+function shortUrlLabel(url: string): string {
+  try {
+    const parsed = new URL(url);
+    const path = parsed.pathname && parsed.pathname !== '/' ? parsed.pathname : '';
+    const raw = `${parsed.host}${path}`;
+    return raw.length > 28 ? `${raw.slice(0, 27)}…` : raw;
+  } catch {
+    return url.length > 28 ? `${url.slice(0, 27)}…` : url;
+  }
+}
+
 export function OutputNode({ id, data, selected }: NodeProps<OutputNodeType>) {
+  const busy = useHaloStore(s => s.nodes.some(n => n.type === 'aiCard' && n.data.connectedToWork && n.data.status === 'running'));
+  const review = useHaloStore(s => s.teamProgress?.conversationId === s.activeConversationId ? s.teamProgress : undefined);
+  const received = review?.workers.filter(w => w.status === 'Received').length ?? 0;
+  const pending = review?.workers.some(w => w.status === 'Queued' || w.status === 'Working');
+  const body = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (body.current) body.current.scrollTop = 0;
+  }, [review?.started, data.answerMarkdown]);
   const [inlineTab, setInlineTab] = useState<'answer' | 'play'>('answer');
-  const { fitView } = useReactFlow();
   const setOutputExpanded = useHaloStore((s) => s.setOutputExpanded);
+  const openOutputBrowser = useHaloStore((s) => s.openOutputBrowser);
   const closeWindow = useHaloStore((s) => s.closeWindow);
 
+  const segments = data.hasOutput ? parseMessageSegments(data.answerMarkdown) : [];
+  const urls = data.hasOutput ? extractUrls(data.answerMarkdown).slice(0, 3) : [];
+
   const handleExpand = () => {
-    void fitView({ nodes: [{ id }], duration: 300, padding: 0.35 });
     setOutputExpanded(true, inlineTab === 'play' ? 'preview' : 'answer');
   };
 
@@ -83,7 +107,10 @@ export function OutputNode({ id, data, selected }: NodeProps<OutputNodeType>) {
             )}
           </div>
 
-          <div className="nodrag flex items-center gap-1">
+          <div className="nodrag nopan flex items-center gap-1"
+            onPointerDown={event => event.stopPropagation()}
+            onMouseDown={event => event.stopPropagation()}
+            onClick={event => event.stopPropagation()}>
             {data.previewHtml && (
               <div
                 className="flex rounded-full p-0.5"
@@ -128,9 +155,20 @@ export function OutputNode({ id, data, selected }: NodeProps<OutputNodeType>) {
 
             <button
               type="button"
-              onClick={handleExpand}
-              title="Expand Output"
+              onClick={() => openOutputBrowser(urls[0])}
+              title="Open Browser in Output"
               className="halo-btn-ghost halo-press flex h-6 items-center gap-1 rounded-full px-2 text-[10.5px] font-medium"
+            >
+              <Globe className="h-3 w-3" />
+              Browser
+            </button>
+
+            <button
+              type="button"
+              onClick={handleExpand}
+              aria-label="Expand Output"
+              title="Expand Output"
+              className="halo-btn-ghost flex h-8 touch-manipulation cursor-pointer items-center gap-1 rounded-full px-3 text-xs font-medium"
             >
               <Maximize2 className="h-3 w-3" />
               Expand
@@ -149,7 +187,28 @@ export function OutputNode({ id, data, selected }: NodeProps<OutputNodeType>) {
         </div>
 
         {/* Expanding body (live text or inline playable preview) */}
-        <div className="nodrag nowheel min-h-0 flex-1 overflow-auto">
+        <div ref={body} className="nodrag nowheel min-h-0 flex-1 overflow-auto">
+          {review && (
+            <div role="status" className="sticky top-0 z-10 space-y-2 px-4 py-3 text-xs"
+              style={{ background: 'var(--halo-input)', color: 'var(--halo-text)', borderBottom: '1px solid var(--halo-border)' }}>
+              <div className="font-medium" style={{ color: 'var(--halo-text-strong)' }}>
+                Replies received {received}/{review.workers.length} · {review.lead} {pending ? 'reviews next' : 'is reviewing'}
+              </div>
+              {review.workers.map((worker, index) => (
+                <div key={index} className="flex items-center justify-between gap-2">
+                  <span className="truncate">{worker.name}</span>
+                  <span style={{ color: worker.status === 'Received' ? 'var(--halo-accent-cyan-text)' : 'var(--halo-text)' }}>{worker.status}</span>
+                </div>
+              ))}
+              {data.hasOutput && <div style={{ color: 'var(--halo-muted)' }}>Previous answer below</div>}
+            </div>
+          )}
+          {!review && busy && data.hasOutput && (
+            <div className="sticky top-0 z-10 px-4 py-1.5 text-xs font-medium"
+              style={{ background: 'var(--halo-input)', color: 'var(--halo-accent-cyan-text)' }}>
+              Updating · Showing previous answer
+            </div>
+          )}
           {inlineTab === 'play' && data.previewHtml ? (
             <iframe
               title="0 - Halo Inline Output Preview"
@@ -159,7 +218,7 @@ export function OutputNode({ id, data, selected }: NodeProps<OutputNodeType>) {
             />
           ) : (
             <div className="p-4">
-              {!data.hasOutput ? (
+              {!data.hasOutput ? review ? null : (
                 <p
                   className="m-0 text-xs leading-relaxed"
                   style={{ color: 'var(--halo-subtle)' }}
@@ -167,11 +226,65 @@ export function OutputNode({ id, data, selected }: NodeProps<OutputNodeType>) {
                   Waiting for linked AI results...
                 </p>
               ) : (
-                <div
-                  className="whitespace-pre-wrap break-words text-xs leading-relaxed"
-                  style={{ color: 'var(--halo-text)' }}
-                >
-                  {data.answerMarkdown}
+                <div className="space-y-2.5">
+                  {!busy && !review && data.review && (
+                    <button type="button" onClick={() => setOutputExpanded(true, 'trace')}
+                      className="halo-press rounded-lg px-2.5 py-1.5 text-xs font-medium hover:underline"
+                      style={{ color: 'var(--halo-accent-cyan-text)', background: 'var(--halo-chip-bg)' }}>
+                      {data.review.received}/{data.review.total} {data.review.total === 1 ? 'reply' : 'replies'} · {data.review.seconds}s · View trace
+                    </button>
+                  )}
+                  {segments.map((seg, idx) =>
+                    seg.type === 'text' ? (
+                      <CompactMarkdown key={`t-${idx}`} text={seg.text} />
+                    ) : (
+                      <MediaImage
+                        key={`img-${seg.src}`}
+                        src={seg.src}
+                        alt={seg.alt}
+                        compact
+                      />
+                    )
+                  )}
+
+                  {urls.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5 pt-0.5">
+                      {urls.map((url) => (
+                        <div
+                          key={url}
+                          className="inline-flex max-w-full items-center overflow-hidden rounded-full"
+                          style={{
+                            background: 'var(--halo-chip-bg)',
+                            border: '1px solid var(--halo-border)',
+                          }}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => openOutputBrowser(url)}
+                            title={`Open ${url} in Output Browser`}
+                            className="halo-press flex min-w-0 items-center gap-1 py-0.5 pl-2 pr-1.5 text-[10.5px] font-medium hover:bg-white/8"
+                            style={{ color: 'var(--halo-accent-cyan-text)' }}
+                          >
+                            <Globe className="h-2.5 w-2.5 shrink-0" />
+                            <span className="truncate">{shortUrlLabel(url)}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void openExternalTarget(url)}
+                            title="Go to Browser"
+                            aria-label={`Open ${url} in system browser`}
+                            className="halo-press flex items-center justify-center py-0.5 pl-1 pr-1.5 hover:bg-white/8"
+                            style={{
+                              borderLeft: '1px solid var(--halo-border)',
+                              color: 'var(--halo-muted)',
+                            }}
+                          >
+                            <ExternalLink className="h-2.5 w-2.5" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
             </div>
