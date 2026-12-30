@@ -634,13 +634,13 @@ export function SettingsModal() {
                   </SettingRow>
 
                   <SettingRow
-                    title="Safe folder edits"
-                    description="Run coding tasks one AI at a time so files are never overwritten."
+                    title="Parallel project drafts"
+                    description="Run up to two independent workers in private copies. The lead reconciles edits. Turn off to queue folder tasks."
                   >
                     <ToggleSwitch
                       checked={generalPrefs.safeFolderEdits}
                       onChange={(v) => updateGeneralPrefs({ safeFolderEdits: v })}
-                      label="Safe folder edits"
+                      label="Parallel project drafts"
                     />
                   </SettingRow>
 

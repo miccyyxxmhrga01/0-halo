@@ -197,6 +197,7 @@ export function AINode({ id, data, selected }: NodeProps<AINodeType>) {
             <button
               type="button"
               onClick={() => setPickerOpen((v) => !v)}
+              disabled={busy}
               title="Switch which AI runs in this window"
               className="halo-press flex min-w-0 items-center gap-1.5 rounded-lg px-1.5 py-1 hover:bg-white/7"
             >
@@ -334,6 +335,7 @@ export function AINode({ id, data, selected }: NodeProps<AINodeType>) {
             data.messages.map((msg) => {
               const routed = isLead && msg.role === 'assistant' ? parseDelegations(msg.text) : [];
               const display = routed.length ? sanitizeFinalAnswer(msg.text) : msg.text;
+              const cancelled = msg.role === 'error' && /^(Stopped|Skipped) by user\.?$/.test(msg.text);
               const segments = msg.role === 'error' ? [] : parseMessageSegments(display);
               let lastTextIdx = -1;
               for (let i = segments.length - 1; i >= 0; i -= 1) {
@@ -351,7 +353,7 @@ export function AINode({ id, data, selected }: NodeProps<AINodeType>) {
                 <div
                   key={msg.id}
                   className={`halo-msg-enter rounded-xl px-3 py-2 leading-relaxed ${
-                    msg.role === 'error'
+                    msg.role === 'error' && !cancelled
                       ? 'border border-red-500/30 bg-red-500/10 text-red-400'
                       : ''
                   }`}
@@ -373,7 +375,7 @@ export function AINode({ id, data, selected }: NodeProps<AINodeType>) {
                   {msg.role === 'error' ? (
                     <>
                       <p className="m-0 whitespace-pre-wrap break-words">{msg.text}</p>
-                      {['claude', 'gemini'].includes(data.providerId) && (
+                      {!cancelled && ['claude', 'gemini'].includes(data.providerId) && (
                         <button type="button" className="mt-1 text-xs font-semibold underline"
                           onClick={() => openSettings(true, 'connections')}>Manage connections</button>
                       )}
@@ -576,7 +578,7 @@ export function AINode({ id, data, selected }: NodeProps<AINodeType>) {
                   <button
                     type="button"
                     onClick={() => void stopNodeRun(id)}
-                    title="Stop run"
+                    title={data.connectedToWork && teamBusy ? 'Stop team run' : 'Stop run'}
                     className="halo-press flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-red-500/15 text-red-400 hover:bg-red-500/25"
                   >
                     <Square className="h-3 w-3 fill-current" />

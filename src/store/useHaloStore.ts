@@ -1,3 +1,4 @@
+import { runDrafts } from '../lib/teamQueue';
 import { outputSlot, workerSlot } from '../lib/canvasViewport';
 import { create } from 'zustand';
 import {
@@ -333,7 +334,17 @@ function workerHistory(lead: CardMessage[], worker: HaloNode | undefined, cfg: A
   ].join('\n');
 }
 
+function shortFailure(message: string) {
+  const errors = message.split(/\r?\n/).map(l => l.trim()).filter(l => /^error:/i.test(l));
+  const reason = (errors.at(-1) ?? message).replace(/^error:\s*/i, '');
+  if (/workspace is out of credits|usage limit reached|you've hit your usage limit/i.test(reason)) {
+    return 'Usage limit reached. Wait for a reset or switch the lead provider.';
+  }
+  return summarizeText(reason, 320);
+}
+
 function providerFailure(providerId: string, message: string) {
+  if (providerId === 'codex') return shortFailure(message);
   if (providerId === 'gemini' && /client is no longer supported/i.test(message)) {
     return 'Gemini CLI no longer supports this account. Choose Gemini via Antigravity in Providers & Apps or use a supported API connection.';
   }
@@ -431,12 +442,12 @@ export interface SpawnWindowOptions {
   skipAutoWire?: boolean;
 }
 
-type ReviewStatus = 'Queued' | 'Working' | 'Received' | 'Failed';
+type ReviewStatus = 'Queued' | 'Working' | 'Received' | 'Skipped' | 'Failed';
 interface TeamProgress {
   conversationId: string;
   lead: string;
   started: number;
-  workers: { name: string; status: ReviewStatus }[];
+  workers: { nodeId: string; name: string; status: ReviewStatus }[];
 }
 
 interface HaloState {
@@ -455,6 +466,7 @@ interface HaloState {
   aionEnabled: boolean;
   workspacePath: string | null;
   workspaceChanges: WorkspaceChanges | null;
+  scannedWorkspace?: string;
   loadingChanges: boolean;
   savingToAion: boolean;
   projects: string[];
@@ -539,7 +551,9 @@ interface HaloState {
   toggleNodeConnected: (nodeId: string) => void;
   spawnAIWindow: (providerId: ProviderId, options?: SpawnWindowOptions) => string;
   closeWindow: (nodeId: string) => void;
+  retryLastReview: () => Promise<void>;
   submitNodePrompt: (nodeId: string, firstProvider?: ProviderId) => Promise<void>;
+  skipWorker: (nodeId: string) => Promise<void>;
   stopNodeRun: (nodeId: string) => Promise<void>;
   openAppHandoff: (nodeId: string) => Promise<void>;
   submitAppReply: (nodeId: string, replyText: string) => Promise<void>;
@@ -625,6 +639,7 @@ let nextFocusNonce = 1;
 let nextConversationSeq = 1;
 let nextRunSeq = 1;
 const stoppedRuns = new Set<string>();
+const skippedRuns = new Set<string>();
 let nextTraceSeq = 1;
 const persistTimers = new Map<string, number>();
 function clearPendingSave(id: string) {
@@ -691,6 +706,38 @@ function persistState(
       skills: skillToggles,
     },
   });
+}
+
+// Reuse only complete direct reviews linked to the exact restored user turn.
+// A new lead receives the failed request and replies, never the prior lead's private history.
+function savedReview(state: HaloState) {
+  if (state.wireMode !== 'auto' || state.teamProgress) return;
+  const output = state.nodes.find(n => n.type === 'outputCard');
+  const lead = state.nodes.find(n => n.type === 'aiCard' && n.data.windowRole === 'lead');
+  if (output?.type !== 'outputCard' || lead?.type !== 'aiCard' || !lead.data.connectedToWork) return;
+  const receipt = output.data.review;
+  const last = output.data.trace.at(-1);
+  if (!receipt || !receipt.total || receipt.received !== receipt.total ||
+      !last?.summary.startsWith('Synthesis failed:') || last.to !== 'Output') return;
+  const cfg = state.roleConfigs[lead.data.providerId];
+  if (!cfg?.enabled || resolveEffectiveMode(cfg, state.apiKeys) === 'app') return;
+  if (state.nodes.some(n => n.type === 'aiCard' && n.data.connectedToWork && n.data.status === 'running')) return;
+  const request = [...lead.data.messages].reverse().find(m => m.role === 'user');
+  if (!request || request.text !== lead.data.draft.trim() || lead.data.messages.at(-1)?.role !== 'error') return;
+  const replies = state.nodes.flatMap(n => {
+    if (n.type !== 'aiCard' || !n.data.connectedToWork || n.id === lead.id) return [];
+    const reply = n.data.messages.find(m => m.role === 'assistant' && !m.streaming && m.teamTurn === request.id);
+    if (!reply?.teamProvider || !reply.text.trim()) return [];
+    const workerName = state.roleConfigs[reply.teamProvider]?.name ?? reply.teamProvider;
+    return [{ nodeId: n.id, workerName, providerId: reply.teamProvider, task: request.text,
+      status: 'ok' as const, reply: reply.text }];
+  });
+  if (replies.length !== receipt.total) return;
+  return { cfg, lead, request, replies, previous: last.from };
+}
+
+export function retryLeadName(state: HaloState) {
+  return savedReview(state)?.cfg.name;
 }
 
 export const useHaloStore = create<HaloState>((set, get) => ({
@@ -761,6 +808,21 @@ export const useHaloStore = create<HaloState>((set, get) => ({
     const sanitized: Conversation[] = stored.map((conv) => ({
       ...conv,
       nodes: (Array.isArray(conv.nodes) ? conv.nodes : []).map((node) => {
+        // Older builds saved raw CLI diagnostics in both the card and the fallback.
+        if (node?.type === 'aiCard' && node.data?.providerId === 'codex') {
+          const messages = node.data.messages.map(m => m.role === 'error' && m.text.length > 320
+            ? { ...m, text: shortFailure(m.text) } : m);
+          node = { ...node, data: { ...node.data, messages } };
+        }
+        if (node?.type === 'outputCard' && node.data?.answerMarkdown?.startsWith('Final synthesis by Codex failed: ')) {
+          const text = node.data.answerMarkdown;
+          const split = text.indexOf('\n\n### ');
+          if (split > 320) {
+            const reason = shortFailure(text.slice('Final synthesis by Codex failed: '.length, split));
+            const answerMarkdown = 'Final synthesis by Codex failed: ' + reason + text.slice(split);
+            node = { ...node, data: { ...node.data, answerMarkdown, summary: summarizeText(answerMarkdown, 180) } };
+          }
+        }
         if (node && node.type === 'aiCard' && node.data?.status === 'running') {
           return {
             ...node,
@@ -793,8 +855,9 @@ export const useHaloStore = create<HaloState>((set, get) => ({
       set({ workspaceChanges: null, loadingChanges: false });
       return;
     }
-    set({ loadingChanges: true });
+    set({ loadingChanges: true, scannedWorkspace: ws, workspaceChanges: null });
     const changes = await getWorkspaceChanges(ws);
+    if (get().scannedWorkspace !== ws) return;
     set({ workspaceChanges: changes, loadingChanges: false });
   },
 
@@ -1422,6 +1485,9 @@ export const useHaloStore = create<HaloState>((set, get) => ({
   setNodeProvider: (nodeId, providerId) => {
     const cfg = get().roleConfigs[providerId];
     if (!cfg) return;
+    const target = get().nodes.find(n => n.id === nodeId);
+    if (target?.type !== 'aiCard' || target.data.status === 'running' ||
+        (target.data.connectedToWork && get().teamProgress)) return;
     set((s) => {
       const nextNodes: HaloNode[] = s.nodes.map((node) =>
         node.id === nodeId && node.type === 'aiCard'
@@ -1752,6 +1818,19 @@ export const useHaloStore = create<HaloState>((set, get) => ({
     });
   },
 
+  skipWorker: async (nodeId) => {
+    const s = get();
+    const review = s.teamProgress;
+    if (review?.conversationId !== s.activeConversationId ||
+        !review.workers.some(w => w.nodeId === nodeId && w.status === 'Working')) return;
+    const worker = s.nodes.find(n => n.id === nodeId);
+    if (worker?.type !== 'aiCard' || !worker.data.activeRunId) return;
+    const id = worker.data.activeRunId;
+    if (stoppedRuns.has(id) || skippedRuns.has(id)) return;
+    skippedRuns.add(id);
+    await cancelAiRun(id);
+  },
+
   stopNodeRun: async (nodeId) => {
     const node = get().nodes.find((n) => n.id === nodeId);
     if (!node || node.type !== 'aiCard' || !node.data.activeRunId) return;
@@ -1830,6 +1909,50 @@ export const useHaloStore = create<HaloState>((set, get) => ({
     } else {
       ensureOutputNode([nodeId]);
       writeFinalOutput(cfg?.name ?? node.data.label, cfg?.brand ?? 'custom', text);
+    }
+  },
+
+  retryLastReview: async () => {
+    const state = get();
+    const saved = savedReview(state);
+    if (!saved) return;
+    const { cfg, lead, request, replies, previous } = saved;
+    const conversationId = state.activeConversationId;
+    const prompt = buildLeadSynthesisPrompt({
+      originalRequest: request.text,
+      leadName: cfg.name,
+      workerResults: replies,
+    }) + `\n\nYou are now the lead reviewer. Complete the lead work originally assigned to ${previous}. The worker replies above are already complete. Check existing edits before changing files.`;
+    set({ teamProgress: { conversationId, lead: cfg.name, started: Date.now(),
+      workers: replies.map(r => ({ nodeId: r.nodeId, name: r.workerName, status: 'Received' })) } });
+    try {
+      const res = await executeSingleNodeDetailed(lead.id, prompt, request.text, {
+        label: 'Retrying review', teamTurn: request.id, suppressEmptyOutputTrace: true,
+      });
+      if (get().activeConversationId !== conversationId) return;
+      const clean = res.status === 'ok' ? sanitizeFinalAnswer(res.text) : '';
+      if (clean) {
+        const current = get().nodes.find(n => n.id === lead.id);
+        if (current?.type === 'aiCard' && current.data.draft.trim() === request.text) {
+          get().updateNodeDraft(lead.id, '');
+        }
+        writeFinalOutput(cfg.name, cfg.brand, clean, {
+          traceSummary: summarizeText(`Retried review using ${replies.length} saved replies. ${clean}`, 100),
+        });
+      } else if (res.status === 'error' && !/stopped by user/i.test(res.error)) {
+        writeFinalOutput(cfg.name, cfg.brand, buildSynthesisFallbackAnswer({
+          leadName: cfg.name, synthesisError: res.error, workerResults: replies,
+        }), { traceSummary: summarizeText(`Synthesis failed: ${res.error}`, 90) });
+      }
+    } finally {
+      set(s => s.teamProgress?.conversationId === conversationId ? {
+        teamProgress: undefined,
+        conversations: s.activeConversationId === conversationId
+          ? syncActiveConversation(s.conversations, conversationId, { nodes: s.nodes, edges: s.edges })
+          : s.conversations,
+      } : s);
+      if (get().activeConversationId === conversationId && state.workspacePath) void get().refreshWorkspaceChanges();
+      void get().refreshAccountsUsage();
     }
   },
 
@@ -2067,7 +2190,7 @@ export const useHaloStore = create<HaloState>((set, get) => ({
             conversationId: state.activeConversationId,
             lead: cfg.name,
             started: Date.now(),
-            workers: delegations.map(d => ({ name: state.roleConfigs[d.to]?.name ?? d.to, status: 'Queued' })),
+            workers: delegations.map((d, i) => ({ nodeId: workerIds[i], name: state.roleConfigs[d.to]?.name ?? d.to, status: 'Queued' })),
           } });
           const markWorker = (index: number, status: ReviewStatus) => set(s => {
             const review = s.teamProgress;
@@ -2076,11 +2199,23 @@ export const useHaloStore = create<HaloState>((set, get) => ({
             return { teamProgress: { ...review, workers } };
           });
           const workerResults: WorkerSynthesisInput[] = [];
-          // The backend serializes CLI edits per folder. Queue these here too
-          // so the UI does not mark waiting workers as already running.
-          const folderQueue = Boolean(route?.parallel && state.workspacePath &&
-            state.generalPrefs.safeFolderEdits &&
-            route.members.filter(r => resolveEffectiveMode(r, state.apiKeys) === 'cli').length > 1);
+          // Custom CLI templates can resume a shared session. Keep those,
+          // planner-generated steps and explicitly dependent work sequential.
+          const parallel = Boolean(route?.parallel && (!state.workspacePath || state.generalPrefs.safeFolderEdits)
+            && !/\b(?:sequentially|one at a time|in sequence|wait for|depends on)\b/i.test(text)
+            && route.members.every(r => !r.isCustom && (resolveEffectiveMode(r, state.apiKeys) === 'api'
+              || routedModel(r) || r.cliCommand === r.id)));
+          const lanes = delegations.map(({to}) => {
+            const role = state.roleConfigs[to];
+            const via = routedModel(role);
+            return via || to === 'agy' ? 'agy:' + (via || role.model || 'default') : to;
+          });
+          const replies: TraceEntry[] = [];
+          let nextReply = 0;
+          const recordReply = (i: number, entry: TraceEntry) => {
+            replies[i] = entry;
+            while (replies[nextReply]) appendTrace(replies[nextReply++]);
+          };
           let interrupted = false;
           const dispatch = async (i: number) => {
             const step = delegations[i];
@@ -2119,16 +2254,17 @@ export const useHaloStore = create<HaloState>((set, get) => ({
               step.prompt,
               { contextCache, teamTurn: route ? userMsg.id : undefined,
                 suppressEmptyOutputTrace: true, activateOutputWire: false,
-                label: folderQueue ? `Queue ${i + 1}/${delegations.length}` : delegations.length > 1 ? `Task ${i + 1} of ${delegations.length}` : 'Drafting' }
+                isolatedWorker: parallel, label: state.workspacePath && !parallel ? `Queue ${i + 1}/${delegations.length}` : delegations.length > 1 ? `Task ${i + 1} of ${delegations.length}` : 'Drafting' }
             );
             if (get().activeConversationId !== state.activeConversationId) return;
             setWireActive(nodeId, workerId, false);
-            markWorker(i, workerRes.status === 'ok' ? 'Received' : 'Failed');
+            markWorker(i, workerRes.status === 'ok' ? 'Received'
+              : workerRes.status === 'error' && workerRes.error === 'Skipped by user.' ? 'Skipped' : 'Failed');
 
             if (workerRes.status === 'error' && /stopped by user/i.test(workerRes.error)) {
               interrupted = true;
               restoreDraft();
-              appendTrace({
+              recordReply(i, {
                 id: makeTraceId('stop'), from: workerName, fromBrand: workerBrand,
                 to: cfg.name, toBrand: cfg.brand, summary: 'Stopped by user', timestamp: nowLabel(),
               });
@@ -2143,7 +2279,7 @@ export const useHaloStore = create<HaloState>((set, get) => ({
                 status: 'ok',
                 reply: cleanWorkerReply,
               };
-              appendTrace({
+              recordReply(i, {
                 id: makeTraceId(`reply-${workerId}`),
                 from: workerName,
                 fromBrand: workerBrand,
@@ -2166,30 +2302,24 @@ export const useHaloStore = create<HaloState>((set, get) => ({
                 status: 'failed',
                 error: errMsg,
               };
-              appendTrace({
+              recordReply(i, {
                 id: makeTraceId(`reply-${workerId}`),
                 from: workerName,
                 fromBrand: workerBrand,
                 to: cfg.name,
                 toBrand: cfg.brand,
-                summary: summarizeText(`Failed: ${errMsg}`, 90),
+                summary: errMsg === 'Skipped by user.' ? errMsg : summarizeText(`Failed: ${errMsg}`, 90),
                 timestamp: nowLabel(),
               });
             }
           };
-          // Only fan out when explicitly requested. Preserve task order for synthesis.
-          if (route?.parallel && !folderQueue) {
-            await Promise.all(delegations.map((_, i) => dispatch(i)));
-          } else {
-            for (let i = 0; i < delegations.length; i++) {
-              await dispatch(i);
-              if (interrupted || get().activeConversationId !== state.activeConversationId) return;
-            }
-          }
-          if (interrupted || get().activeConversationId !== state.activeConversationId) return;
+          const stopped = () => interrupted || get().activeConversationId !== state.activeConversationId;
+          await runDrafts(lanes, dispatch, stopped, parallel);
+          if (stopped()) return;
           const failed = workerResults.filter(w => w.status === 'failed');
           const missing = failed.map(w => w.workerName).join(', ');
-          const agyFailures = failed.filter(w => w.providerId === 'agy' || routedModel(state.roleConfigs[w.providerId]));
+          const agyFailures = failed.filter(w => w.error !== 'Skipped by user.' &&
+            (w.providerId === 'agy' || routedModel(state.roleConfigs[w.providerId])));
           const sharedWarning = agyFailures.length >= 2
             ? `${agyFailures.map(w => w.workerName).join(', ')} share Antigravity. Check its availability and quota.`
             : '';
@@ -2616,6 +2746,7 @@ async function executeSingleNodeDetailed(
   traceSummary: string,
   options?: {
     label?: string;
+    isolatedWorker?: boolean;
     teamTurn?: string;
     contextCache?: Map<string, ReturnType<typeof queryAionMemory>>;
     suppressEmptyOutputTrace?: boolean;
@@ -2702,7 +2833,7 @@ async function executeSingleNodeDetailed(
         });
       }
     }
-    if (stoppedRuns.has(runId)) throw new Error('Stopped by user.');
+    if (stoppedRuns.has(runId) || skippedRuns.has(runId)) throw new Error('Stopped by user.');
 
     const baseSystem = buildSystemPromptForNode(cfg);
     const finalSystem = [baseSystem, extraAionContext].filter(Boolean).join('\n\n') || undefined;
@@ -2721,13 +2852,13 @@ async function executeSingleNodeDetailed(
       apiBaseUrl: via ? undefined : cfg.apiBaseUrl,
       model: via ?? cfg.model,
       effort: via ? undefined : node.data.effort,
-      safeFolderEdits: state.generalPrefs.safeFolderEdits,
+      isolatedWorker: options?.isolatedWorker,
     });
 
     if (useHaloStore.getState().activeConversationId !== state.activeConversationId) {
       return { status: 'error', text: null, error: 'Conversation changed' };
     }
-    if (stoppedRuns.has(runId)) throw new Error('Stopped by user.');
+    if (stoppedRuns.has(runId) || skippedRuns.has(runId)) throw new Error('Stopped by user.');
     const finalText = result.text.trim();
     const turn = options?.teamTurn && finalText ? { teamTurn: options.teamTurn, teamProvider: cfg.id } : {};
     useHaloStore.setState((s) => {
@@ -2787,9 +2918,11 @@ async function executeSingleNodeDetailed(
     return finalText ? { status: 'ok', text: finalText } : { status: 'empty', text: '' };
   } catch (err) {
     const message = stoppedRuns.has(runId) ? 'Stopped by user.' : err instanceof Error ? err.message : String(err);
-    const errText = via && !/stopped by user/i.test(message)
-      ? `Antigravity (${via}) failed. ${summarizeText(message, 240)}`
-      : providerFailure(cfg.id, message);
+    const errText = skippedRuns.has(runId) && !stoppedRuns.has(runId)
+      ? 'Skipped by user.'
+      : via && !/stopped by user/i.test(message)
+        ? `Antigravity (${via}) failed. ${summarizeText(message, 240)}`
+        : providerFailure(cfg.id, message);
     if (useHaloStore.getState().activeConversationId !== state.activeConversationId) {
       return { status: 'error', text: null, error: errText };
     }
@@ -2827,6 +2960,7 @@ async function executeSingleNodeDetailed(
     return { status: 'error', text: null, error: errText };
   } finally {
     stoppedRuns.delete(runId);
+    skippedRuns.delete(runId);
     useHaloStore.setState(s => {
       const runProgress = { ...s.runProgress };
       delete runProgress[runId];

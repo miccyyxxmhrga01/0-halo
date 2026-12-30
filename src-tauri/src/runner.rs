@@ -63,7 +63,7 @@ pub struct RunRequest {
     pub api_base_url: Option<String>,
     pub model: Option<String>,
     pub effort: Option<String>, // "low" | "medium" | "high" | "max"
-    pub safe_folder_edits: Option<bool>,
+    pub isolated_worker: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -466,6 +466,9 @@ fn resolve_cli_invocation(req: &RunRequest) -> Result<(String, Vec<String>, bool
                 }
             }
             "agy" => {
+                if req.isolated_worker.unwrap_or(false) {
+                    args.extend(["--no-server", "--sandbox"].into_iter().map(String::from));
+                }
                 // agy --print takes the prompt directly as its flag argument (not stdin)
                 args.extend(
                     ["--output-format", "text", "--disable-slash-commands"]
@@ -532,9 +535,8 @@ async fn run_cli(
     cmd.creation_flags(CREATE_NO_WINDOW);
 
     if let Some(ws) = req.workspace_path.as_deref().filter(|s| !s.trim().is_empty()) {
-        if Path::new(ws).is_dir() {
-            cmd.current_dir(ws);
-        }
+        if !Path::new(ws).is_dir() { return Err("Project folder unavailable.".into()); }
+        cmd.current_dir(ws);
     }
 
     cmd.stdin(if uses_stdin { Stdio::piped() } else { Stdio::null() })
@@ -866,36 +868,72 @@ pub async fn execute_run(
     workspace_locks: &WorkspaceLocks,
     req: RunRequest,
 ) -> Result<RunResult, String> {
-    let (cancel_tx, cancel_rx) = oneshot::channel();
-    {
-        let mut map = active_runs.0.lock().await;
-        map.insert(req.run_id.clone(), cancel_tx);
-    }
-
-    // Hold per-folder lock during CLI coding runs when Safe Folder Edits is enabled
-    let _folder_guard = if req.mode == "cli" && req.safe_folder_edits.unwrap_or(true) {
-        if let Some(ws) = req.workspace_path.as_deref().filter(|s| !s.trim().is_empty()) {
-            Some(workspace_locks.lock_for(ws).await)
-        } else {
-            None
-        }
-    } else {
-        None
-    };
-
+    let (cancel_tx, mut cancel_rx) = oneshot::channel();
     let run_id = req.run_id.clone();
-    let result = if req.mode == "api" {
-        run_api(app, req, cancel_rx).await
-    } else {
-        run_cli(app, req, cancel_rx).await
-    };
-
     {
         let mut map = active_runs.0.lock().await;
-        map.remove(&run_id);
+        if map.contains_key(&run_id) { return Err("Run already active".into()); }
+        map.insert(run_id.clone(), cancel_tx);
     }
-
+    let result = async {
+        if req.mode == "api" { return run_api(app, req, cancel_rx).await; }
+        let mut req = req;
+        let isolated = req.isolated_worker.unwrap_or(false);
+        let mut copy = None;
+        let mut _writer = None;
+        let mut _permit = None;
+        if isolated {
+            static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+            _permit = Some(tokio::select! {
+                _ = &mut cancel_rx => return Err("Stopped by user.".to_string()),
+                permit = SLOTS.acquire() => permit.map_err(|e|e.to_string())?,
+            });
+            let source = req.workspace_path.clone();
+            let draft = tokio::task::spawn_blocking(move || crate::snapshot::Copy::new(source.as_deref()))
+                .await.map_err(|e|e.to_string())??;
+            req.workspace_path = Some(draft.dir.path().to_string_lossy().into_owned());
+            req.prompt = format!("Independent worker in a filtered disposable folder. Stay inside it. No external files, credentials, memory tools, installs, network or publishing. Changes are proposals only. Return your findings concisely.\n{}", req.prompt);
+            copy = Some(draft);
+        } else if let Some(ws) = &req.workspace_path {
+            let path = crate::snapshot::root(ws)?.to_string_lossy().into_owned();
+            _writer = Some(tokio::select! {
+                _ = &mut cancel_rx => return Err("Stopped by user.".to_string()),
+                guard = workspace_locks.lock_for(&path) => guard,
+            });
+            req.workspace_path = Some(path);
+        }
+        if cancel_rx.try_recv().is_ok() { return Err("Stopped by user.".into()); }
+        let mut output = run_cli(app, req, cancel_rx).await?;
+        if let Some(draft) = copy {
+            let diff = tokio::task::spawn_blocking(move || draft.proposal()).await.map_err(|e|e.to_string())??;
+            if !diff.is_empty() {
+                output.text.push_str("\n\nProposed edits in a private copy (not applied). Lead: reconcile and implement the requested changes once.\n");
+                output.text.push_str(&diff);
+            }
+        }
+        Ok(output)
+    }.await;
+    active_runs.0.lock().await.remove(&run_id);
     result
+}
+
+// Porcelain -z keeps spaces, non-ASCII paths and embedded newlines intact.
+// Renames and copies have a second NUL-delimited field containing the source.
+fn parse_git_status(bytes: &[u8]) -> Vec<WorkspaceFileChange> {
+    let mut records = bytes.split(|byte| *byte == 0);
+    let mut files = Vec::new();
+    while let Some(record) = records.next() {
+        if record.len() < 4 || record[2] != b' ' { continue; }
+        let status = String::from_utf8_lossy(&record[..2]).trim().to_owned();
+        let mut path = String::from_utf8_lossy(&record[3..]).into_owned();
+        if status.contains(['R', 'C']) {
+            if let Some(old) = records.next().filter(|p| !p.is_empty()) {
+                path = format!("{} → {}", String::from_utf8_lossy(old), path);
+            }
+        }
+        files.push(WorkspaceFileChange { status, path });
+    }
+    files
 }
 
 pub fn get_workspace_changes_sync(workspace_path: &str) -> Result<WorkspaceChanges, String> {
@@ -907,19 +945,14 @@ pub fn get_workspace_changes_sync(workspace_path: &str) -> Result<WorkspaceChang
         });
     }
 
+    let mut git = std::process::Command::new("git");
     #[cfg(target_os = "windows")]
-    let output = {
+    {
         use std::os::windows::process::CommandExt;
-        std::process::Command::new("git")
-            .args(["-C", trimmed, "status", "--short"])
-            .creation_flags(CREATE_NO_WINDOW)
-            .output()
-    };
-
-    #[cfg(not(target_os = "windows"))]
-    let output = std::process::Command::new("git")
-        .args(["-C", trimmed, "status", "--short"])
-        .output();
+        git.creation_flags(CREATE_NO_WINDOW);
+    }
+    let output = git.args(["-C", trimmed, "status", "--porcelain=v1", "-z",
+        "--untracked-files=all", "--", "."]).output();
 
     let Ok(out) = output else {
         return Ok(WorkspaceChanges {
@@ -935,15 +968,7 @@ pub fn get_workspace_changes_sync(workspace_path: &str) -> Result<WorkspaceChang
         });
     }
 
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    let files = stdout
-        .lines()
-        .filter(|line| line.len() >= 3)
-        .map(|line| WorkspaceFileChange {
-            status: line[..2].trim().to_string(),
-            path: line[2..].trim().to_string(),
-        })
-        .collect();
+    let files = parse_git_status(&out.stdout);
 
     Ok(WorkspaceChanges {
         is_git_repo: true,
@@ -1020,6 +1045,17 @@ mod tests {
         if let Some(path) = find_cli_path("claude") {
             assert!(!path.to_ascii_lowercase().ends_with(".ps1"), "got ps1 path: {path}");
         }
+    }
+
+    #[test]
+    fn workspace_status_lists_nested_unicode_paths_and_renames() {
+        let files = parse_git_status("?? test/cli test.mjs\0 M café.txt\0R  new file\0old file\0 D gone\0".as_bytes());
+        assert_eq!(files.len(), 4);
+        assert_eq!(files[0].path, "test/cli test.mjs");
+        assert_eq!(files[1].path, "café.txt");
+        assert_eq!(files[1].status, "M");
+        assert_eq!(files[2].path, "old file → new file");
+        assert_eq!(files[3].status, "D");
     }
 
     #[test]
@@ -1104,7 +1140,7 @@ mod tests {
             api_base_url: None,
             model: None,
             effort: Some("low".to_string()),
-            safe_folder_edits: Some(false),
+            isolated_worker: None,
         };
         let (exe, args, uses_stdin) = resolve_cli_invocation(&req).expect("resolve agy");
         assert!(!uses_stdin, "agy should pass prompt via --print flag");

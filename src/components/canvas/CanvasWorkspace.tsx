@@ -45,14 +45,17 @@ function Activity() {
     n.type === 'aiCard' && n.data.connectedToWork && n.data.status === 'running').length);
   const phase = useHaloStore(s => runId ? s.runProgress[runId] : undefined);
   const stop = useHaloStore(s => s.stopNodeRun);
+  const reviewStart = useHaloStore(s => s.teamProgress?.conversationId === s.activeConversationId
+    ? s.teamProgress.started : undefined);
+  const since = running && reviewStart !== undefined ? reviewStart : phase?.since;
   const [elapsed, setElapsed] = useState(0);
   useEffect(() => {
-    if (!phase) return;
-    const update = () => setElapsed(Math.floor((Date.now() - phase.since) / 1000));
+    if (since === undefined) return;
+    const update = () => setElapsed(Math.floor((Date.now() - since) / 1000));
     update();
     const timer = window.setInterval(update, 1000);
     return () => window.clearInterval(timer);
-  }, [phase]);
+  }, [since]);
   if (!phase || active?.type !== 'aiCard') return null;
   return (
     <Panel position="top-right" className="!mr-4 !mt-3.5">
@@ -61,8 +64,8 @@ function Activity() {
         <span role="status" className="truncate font-medium" style={{color:'var(--halo-text-strong)'}}>
           {running > 1 ? `${running} teammates working` : `${active.data.label} · ${phase.label}`}
         </span>
-        <span className="tabular-nums" style={{color: 'var(--halo-muted)'}}>{elapsed}s</span>
-        <button type="button" onClick={() => void stop(active.id)} title={running > 1 ? 'Stop team' : 'Stop current run'}
+        <span title={running && reviewStart !== undefined ? 'Total team time' : 'Run time'} className="tabular-nums" style={{color: 'var(--halo-muted)'}}>{elapsed}s</span>
+        <button type="button" onClick={() => void stop(active.id)} title={running && reviewStart !== undefined ? 'Stop team' : 'Stop current run'}
           className="halo-press flex size-7 shrink-0 items-center justify-center rounded-full bg-red-500/10 text-red-400 hover:bg-red-500/20">
           <Square className="size-3 fill-current" />
         </button>

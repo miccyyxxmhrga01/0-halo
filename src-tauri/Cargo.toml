@@ -22,3 +22,7 @@ rusqlite = { version = "0.32", features = ["bundled"] }
 tokio = { version = "1", features = ["process", "io-util", "sync", "time", "macros", "rt-multi-thread"] }
 url = "2"
 base64 = "0.22"
+tempfile = "3.27"
+dunce = "1"
+ignore = "0.4"
+similar = "2"

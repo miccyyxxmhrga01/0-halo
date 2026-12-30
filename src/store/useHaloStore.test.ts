@@ -33,7 +33,7 @@ vi.mock('../lib/tauriBridge', async (importOriginal) => {
   };
 });
 
-import { FULL_TEAM, LEAD_ONLY, fullTeam, namedTeam, useHaloStore } from './useHaloStore';
+import { FULL_TEAM, LEAD_ONLY, fullTeam, retryLeadName, namedTeam, useHaloStore } from './useHaloStore';
 
 describe('useHaloStore dynamic multi-window flows', () => {
   beforeEach(() => {
@@ -791,7 +791,7 @@ describe('useHaloStore dynamic multi-window flows', () => {
     s.setAionEnabled(false);
     useHaloStore.setState({workspacePath: 'team-sandbox'});
     try {
-      s.updateNodeDraft(id, 'Work with Codex and Agy in parallel to compare ideas');
+      s.updateNodeDraft(id, 'Work with Codex and Agy in parallel to compare ideas one at a time');
       let finish!: (value: RunResultPayload) => void;
       mockRunAiPrompt.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
         .mockResolvedValueOnce({ text: 'Second', exitCode: 0 })
@@ -883,7 +883,7 @@ describe('useHaloStore dynamic multi-window flows', () => {
       text: req.providerId === 'gemini' ? '' : req.providerId + ' result', exitCode: 0,
     }));
     const run = s.submitNodePrompt(id, FULL_TEAM);
-    expect(useHaloStore.getState().teamProgress?.workers.map(w => w.status)).toEqual(['Working','Working','Working']);
+    expect(useHaloStore.getState().teamProgress?.workers.map(w => w.status)).toEqual(['Working','Working','Queued']);
     await run;
     const requests = mockRunAiPrompt.mock.calls.map(([req]) => req);
     expect(requests.slice(0, 3).map(r => r.providerId).sort()).toEqual(['agy','claude','gemini']);
@@ -962,7 +962,7 @@ describe('useHaloStore dynamic multi-window flows', () => {
     const saved = useHaloStore.getState().conversations.find(c => c.id === s.activeConversationId)!;
     expect(saved.nodes[0].data.draft).toBe('Shared review');
     const trace = saved.nodes.find(n => n.type === 'outputCard')!.data.trace;
-    expect(trace.filter(t => t.summary === 'Stopped by user')).toHaveLength(3);
+    expect(trace.filter(t => t.summary === 'Stopped by user')).toHaveLength(2);
     expect(saved.edges.some(e => e.data?.active)).toBe(false);
     expect(useHaloStore.getState().teamProgress).toBeUndefined();
     expect(useHaloStore.getState().runProgress).toEqual({});
@@ -1014,5 +1014,84 @@ describe('useHaloStore dynamic multi-window flows', () => {
     mockRunAiPrompt.mockResolvedValue({text:'OK',exitCode:0});
     await s.submitNodePrompt(id, 'codex');
     expect(mockRunAiPrompt.mock.calls[3][0].prompt).not.toContain('temporary result');
+  });
+
+  it('skips a single queued-folder worker and still reviews all other completed drafts', async () => {
+    const s = useHaloStore.getState();
+    const id = s.nodes[0].id;
+    s.setAionEnabled(false);
+    s.setNodeProvider(id, 'codex');
+    useHaloStore.setState({workspacePath: 'skip-sandbox'});
+    try {
+      s.updateNodeDraft(id, 'Inspect reports sequentially');
+      let release!: (value: RunResultPayload) => void;
+      mockRunAiPrompt.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }))
+        .mockResolvedValueOnce({text:'Checked Gemini',exitCode:0})
+        .mockResolvedValueOnce({text:'Checked Agy',exitCode:0})
+        .mockResolvedValueOnce({text:'Reviewed two',exitCode:0});
+      const run = s.submitNodePrompt(id, FULL_TEAM);
+      const [first, next] = useHaloStore.getState().teamProgress!.workers;
+      expect(first.status).toBe('Working');
+      expect(next.status).toBe('Queued');
+      await s.skipWorker(next.nodeId);
+      await s.skipWorker(first.nodeId);
+      release({text:'Late reply',exitCode:0});
+      await run;
+      expect(mockRunAiPrompt).toHaveBeenCalledTimes(4);
+      const prompt = mockRunAiPrompt.mock.calls[3][0].prompt;
+      expect(prompt).toContain('Skipped by user.');
+      expect(prompt).not.toContain('Late reply');
+      expect(prompt).toContain('Checked Agy');
+      expect(prompt).toContain('Checked Gemini');
+      const out = useHaloStore.getState().nodes.find(n => n.type === 'outputCard')!;
+      expect(out.data.review).toMatchObject({received:2, total:3});
+      expect(out.data.answerMarkdown).toContain('Missing replies from Claude');
+      expect(useHaloStore.getState().runProgress).toEqual({});
+    } finally { useHaloStore.setState({workspacePath:null}); }
+  });
+
+  it('hands a failed review to another lead after reload without redispatching workers', async () => {
+    const s = useHaloStore.getState();
+    const id = s.nodes[0].id;
+    s.setNodeProvider(id, 'codex');
+    s.setAionEnabled(false);
+    s.updateNodeDraft(id, 'Private lead context');
+    mockRunAiPrompt.mockResolvedValueOnce({text:'private answer',exitCode:0});
+    await s.submitNodePrompt(id, LEAD_ONLY);
+    s.updateNodeDraft(id, 'Integrate the room filter');
+    mockRunAiPrompt.mockResolvedValueOnce({text:'fixture X',exitCode:0})
+      .mockResolvedValueOnce({text:'edge Y',exitCode:0})
+      .mockResolvedValueOnce({text:'case Z',exitCode:0})
+      .mockRejectedValueOnce(new Error('Warning: hidden logs\n'.repeat(40) + 'ERROR: Your workspace is out of credits.'));
+    await s.submitNodePrompt(id, FULL_TEAM);
+    const snapshot = useHaloStore.getState();
+    const out = snapshot.nodes.find(n => n.type === 'outputCard')!;
+    expect(out.data.answerMarkdown).toContain('Usage limit reached');
+    expect(out.data.answerMarkdown).not.toContain('hidden logs');
+    mockLoadConversationsDb.mockResolvedValueOnce(JSON.parse(JSON.stringify(snapshot.conversations)));
+    await s.hydrateConversations();
+    expect(retryLeadName(useHaloStore.getState())).toBe('Codex');
+    s.setNodeProvider(id, 'claude');
+    expect(retryLeadName(useHaloStore.getState())).toBe('Claude');
+    s.updateNodeDraft(id, 'A changed request');
+    await s.retryLastReview();
+    expect(mockRunAiPrompt).toHaveBeenCalledTimes(5);
+    s.updateNodeDraft(id, 'Integrate the room filter');
+    mockRunAiPrompt.mockResolvedValueOnce({text:'Integrated',exitCode:0});
+    await s.retryLastReview();
+    await s.retryLastReview();
+    expect(mockRunAiPrompt).toHaveBeenCalledTimes(6);
+    const call = mockRunAiPrompt.mock.calls[5][0];
+    expect(call.providerId).toBe('claude');
+    for (const snippet of ['fixture X','edge Y','case Z','Integrate the room filter']) {
+      expect(call.prompt).toContain(snippet);
+    }
+    expect(call.prompt).not.toContain('private answer');
+    expect(call.prompt).not.toContain('hidden logs');
+    const state = useHaloStore.getState();
+    expect(state.nodes[0].data.draft).toBe('');
+    expect(state.nodes.find(n => n.type === 'outputCard')?.data.answerMarkdown).toBe('Integrated');
+    expect(retryLeadName(state)).toBeUndefined();
+    expect(state.teamProgress).toBeUndefined();
   });
 });

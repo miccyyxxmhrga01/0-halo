@@ -266,7 +266,7 @@ export interface RunRequestPayload {
   apiBaseUrl?: string;
   model?: string;
   effort?: EffortLevel;
-  safeFolderEdits?: boolean;
+  isolatedWorker?: boolean;
 }
 
 export interface StreamEventPayload {

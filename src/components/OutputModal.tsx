@@ -103,7 +103,7 @@ export function OutputModal() {
   const saveCurrentOutputToAion = useHaloStore((s) => s.saveCurrentOutputToAion);
   const savingToAion = useHaloStore((s) => s.savingToAion);
   const workspacePath = useHaloStore((s) => s.workspacePath);
-  const workspaceChanges = useHaloStore((s) => s.workspaceChanges);
+  const workspaceChanges = useHaloStore(s => s.scannedWorkspace === s.workspacePath ? s.workspaceChanges : null);
   const loadingChanges = useHaloStore((s) => s.loadingChanges);
   const refreshWorkspaceChanges = useHaloStore((s) => s.refreshWorkspaceChanges);
   const outputNode = useHaloStore((s) => s.nodes.find((n) => n.id === 'output'));
@@ -819,7 +819,11 @@ export function OutputModal() {
                 <div className="halo-surface rounded-xl p-8 text-center text-xs" style={{ color: 'var(--halo-muted)' }}>
                   Open a project folder from the floating canvas bar to inspect file changes.
                 </div>
-              ) : !workspaceChanges?.isGitRepo ? (
+              ) : loadingChanges || !workspaceChanges ? (
+                <div role="status" className="p-6 text-center text-xs" style={{ color: 'var(--halo-muted)' }}>
+                  Checking project files…
+                </div>
+              ) : !workspaceChanges.isGitRepo ? (
                 <div className="halo-surface rounded-xl p-8 text-center text-xs" style={{ color: 'var(--halo-muted)' }}>
                   This folder is not a Git repository yet.
                 </div>
@@ -845,7 +849,7 @@ export function OutputModal() {
                             : undefined
                         }
                       >
-                        <span className="truncate font-mono" style={{ color: 'var(--halo-text)' }}>
+                        <span title={file.path} className="min-w-0 break-all font-mono" style={{ color: 'var(--halo-text)' }}>
                           {file.path}
                         </span>
                         <span
@@ -855,7 +859,7 @@ export function OutputModal() {
                             background: `${color}1A`,
                           }}
                         >
-                          {file.status || 'M'}
+                          {file.status === '??' ? 'New' : file.status || 'M'}
                         </span>
                       </div>
                     );

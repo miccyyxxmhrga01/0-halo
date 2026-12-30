@@ -10,7 +10,7 @@ import { ExternalLink, Globe, Maximize2, Play, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { extractUrls, parseMessageSegments } from '../../lib/orchestratorUtils';
 import { openExternalTarget } from '../../lib/tauriBridge';
-import { useHaloStore } from '../../store/useHaloStore';
+import { retryLeadName, useHaloStore } from '../../store/useHaloStore';
 import type { OutputNodeData } from '../../types/halo';
 import { MediaImage } from '../MediaImage';
 
@@ -30,6 +30,10 @@ function shortUrlLabel(url: string): string {
 export function OutputNode({ id, data, selected }: NodeProps<OutputNodeType>) {
   const busy = useHaloStore(s => s.nodes.some(n => n.type === 'aiCard' && n.data.connectedToWork && n.data.status === 'running'));
   const review = useHaloStore(s => s.teamProgress?.conversationId === s.activeConversationId ? s.teamProgress : undefined);
+  const retryName = useHaloStore(retryLeadName);
+  const retryLastReview = useHaloStore(s => s.retryLastReview);
+  const skipWorker = useHaloStore(s => s.skipWorker);
+  const hasWorkspace = useHaloStore(s => !!s.workspacePath);
   const received = review?.workers.filter(w => w.status === 'Received').length ?? 0;
   const pending = review?.workers.some(w => w.status === 'Queued' || w.status === 'Working');
   const body = useRef<HTMLDivElement>(null);
@@ -194,9 +198,17 @@ export function OutputNode({ id, data, selected }: NodeProps<OutputNodeType>) {
               <div className="font-medium" style={{ color: 'var(--halo-text-strong)' }}>
                 Replies received {received}/{review.workers.length} · {review.lead} {pending ? 'reviews next' : 'is reviewing'}
               </div>
-              {review.workers.map((worker, index) => (
-                <div key={index} className="flex items-center justify-between gap-2">
-                  <span className="truncate">{worker.name}</span>
+              {review.workers.map(worker => (
+                <div key={worker.nodeId} className="flex items-center justify-between gap-2">
+                  <span className="min-w-0 flex-1 truncate">{worker.name}</span>
+                  {worker.status === 'Working' && (
+                    <button type="button"
+                      aria-label={`Skip ${worker.name} and continue`}
+                      title="Cancel only this worker and continue. Existing file edits will remain."
+                      className="halo-press rounded-md px-2 py-1 text-xs hover:underline"
+                      style={{ color: 'var(--halo-accent-cyan-text)', background: 'var(--halo-chip-bg)' }}
+                      onClick={() => void skipWorker(worker.nodeId)}>Skip</button>
+                  )}
                   <span style={{ color: worker.status === 'Received' ? 'var(--halo-accent-cyan-text)' : 'var(--halo-text)' }}>{worker.status}</span>
                 </div>
               ))}
@@ -223,15 +235,34 @@ export function OutputNode({ id, data, selected }: NodeProps<OutputNodeType>) {
                   className="m-0 text-xs leading-relaxed"
                   style={{ color: 'var(--halo-subtle)' }}
                 >
-                  Waiting for linked AI results...
+                  {data.trace.at(-1)?.summary === 'Stopped by user' || data.trace.at(-1)?.summary === 'Review stopped by user'
+                    ? 'Review stopped. Check the lead draft before restarting.'
+                    : 'Waiting for linked AI results…'}
                 </p>
               ) : (
                 <div className="space-y-2.5">
+                  {!busy && retryName && (
+                    <div className="space-y-1 text-xs" style={{ color: 'var(--halo-text)' }}>
+                      <button type="button" onClick={() => void retryLastReview()}
+                        className="halo-press rounded-lg px-2.5 py-1.5 font-medium hover:underline"
+                        style={{ color: 'var(--halo-accent-cyan-text)', background: 'var(--halo-chip-bg)' }}>
+                        Retry review with {retryName}
+                      </button>
+                      <p>Reuses the request and saved replies. Switch the lead card to choose another AI.</p>
+                    </div>
+                  )}
                   {!busy && !review && data.review && (
                     <button type="button" onClick={() => setOutputExpanded(true, 'trace')}
                       className="halo-press rounded-lg px-2.5 py-1.5 text-xs font-medium hover:underline"
                       style={{ color: 'var(--halo-accent-cyan-text)', background: 'var(--halo-chip-bg)' }}>
                       {data.review.received}/{data.review.total} {data.review.total === 1 ? 'reply' : 'replies'} · {data.review.seconds}s · View trace
+                    </button>
+                  )}
+                  {!busy && !review && hasWorkspace && (
+                    <button type="button" onClick={() => setOutputExpanded(true, 'changes')}
+                      className="halo-press ml-1 rounded-lg px-2.5 py-1.5 text-xs font-medium hover:underline"
+                      style={{ color: 'var(--halo-text)', background: 'var(--halo-chip-bg)' }}>
+                      View changes
                     </button>
                   )}
                   {segments.map((seg, idx) =>

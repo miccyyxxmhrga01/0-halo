@@ -1,3 +1,4 @@
+mod snapshot;
 mod accounts;
 mod aion;
 mod browser;
